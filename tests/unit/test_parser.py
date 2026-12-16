@@ -28,7 +28,7 @@ def test_workgraph_structure(ontology):
     assert ontology.containment == "part_of"
     assert ontology.root == "Project"
     assert {c.name for c in ontology.concrete_classes()} == {
-        "Project", "Goal", "WorkItem", "Document", "Signal", "Actor",
+        "Project", "Goal", "WorkItem", "Deliverable", "Document", "Signal", "Actor",
     }
     assert ontology.classes["Node"].abstract
 

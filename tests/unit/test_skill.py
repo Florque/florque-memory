@@ -63,7 +63,7 @@ def test_skill_name(ontology):
 
 def test_workgraph_examples_are_valid_writes(ontology):
     examples = example_payloads(ontology)
-    assert [cls for cls, _ in examples] == ["Project", "Goal", "WorkItem", "Document", "Signal", "Actor"]
+    assert [cls for cls, _ in examples] == ["Project", "Goal", "WorkItem", "Deliverable", "Document", "Signal", "Actor"]
     engine = replay(ontology)
     assert engine.validate()["valid"]
 
