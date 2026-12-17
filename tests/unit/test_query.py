@@ -67,7 +67,7 @@ def test_empty_query_is_rejected(ontology):
 
 def test_query_graph_is_a_read_only_tool(ontology):
     assert TOOLS["query_graph"].read_only is True
-    assert not any(t.read_only for name, t in TOOLS.items() if name != "query_graph")
+    assert {name for name, t in TOOLS.items() if t.read_only} == {"query_graph", "validate_memory"}
     envelope = handle_agent_call(
         OntologyEngine(ontology, ReadOnlyFake(total=1)),
         "query_graph",

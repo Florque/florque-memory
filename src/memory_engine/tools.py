@@ -92,6 +92,7 @@ TOOLS: dict[str, Tool] = {
             "Check the whole graph against the ontology.",
             {},
             lambda e, a: e.validate(),
+            read_only=True,  # only reads: installs and checks must not rewrite the graph file
         ),
         Tool(
             "query_graph",
