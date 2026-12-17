@@ -11,6 +11,14 @@ from memory_engine.database.base import Edge, EdgeTargets, GraphSchema, Node
 
 
 class InMemoryDriver:
+    backend = "memory"
+    read_only = False
+
+    def read_query(self, cypher: str, params: Mapping[str, Any]) -> tuple[list[str], list[list[Any]]]:
+        from memory_engine.core.errors import QueryError
+
+        raise QueryError("read-only queries need a read-only connection")
+
     def __init__(self, id_key: str = "id"):
         self.id_key = id_key
         self.nodes: dict[str, Node] = {}

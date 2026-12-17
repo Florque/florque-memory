@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -9,7 +10,7 @@ from typing import Any
 
 from ..database.base import META_ID, Edge, EdgeTargets, GraphDriver, Node
 from .casting import CastError, cast_filter, cast_slot, cast_value, is_text_slot
-from .errors import NotFoundError, ValidationError
+from .errors import NotFoundError, QueryError, ValidationError
 from .parser import ClassDef, Ontology, ParentRef, Slot
 
 SYSTEM_PROPERTIES = frozenset({"created_at", "updated_at", "created_by", "updated_by"})
@@ -17,9 +18,23 @@ STATUS_SLOT = "status"
 DEFAULT_STATUS = "proposed"
 ARCHIVED_STATUS = "archived"
 MAX_DEPTH = 3
+MAX_ROWS = 1000
+DEFAULT_ROWS = 200
 MAX_CHAIN = 100
 
 EdgeMap = dict[str, EdgeTargets]  # slot name -> [(target id, edge props)]
+
+
+def _json_safe(value: Any) -> Any:
+    if value is None or isinstance(value, (str, int, float, bool)):
+        return value
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return str(value)
 
 
 @dataclass(frozen=True)
@@ -518,6 +533,25 @@ class OntologyEngine:
                 self._dict(nodes[e.src]) for e in children if self._visible(nodes.get(e.src), include_archived)
             ],
             "links": links,
+        }
+
+    def query(self, cypher: str, params: Mapping[str, Any] | None = None, limit: int = DEFAULT_ROWS) -> dict[str, Any]:
+        """Read-only Cypher on this graph, in the backend's own dialect. Requires a read-only driver: the
+        database refuses writes, so this is not a parser-based guard. Rows are capped at `limit`;
+        `truncated` says whether more existed. Values come back JSON-safe."""
+        if not 1 <= limit <= MAX_ROWS:
+            raise ValidationError(f"`limit` must be between 1 and {MAX_ROWS}")
+        text = cypher.strip().rstrip(";").strip()
+        if not text:
+            raise ValidationError("The query is empty")
+        if not re.search(r"\bLIMIT\b", text, re.IGNORECASE):
+            text = f"{text}\nLIMIT {limit + 1}"  # on its own line, so a trailing comment cannot swallow it
+        columns, rows = self.db.read_query(text, dict(params or {}))
+        return {
+            "backend": self.db.backend,
+            "columns": columns,
+            "rows": [[_json_safe(v) for v in row] for row in rows[:limit]],
+            "truncated": len(rows) > limit,
         }
 
     def validate(self) -> dict[str, Any]:

@@ -39,6 +39,7 @@ class Runtime:
         self.settings = Settings.from_env(ontology_path, db_path=db_path, backend=backend, project=project)
         self._ontology: Ontology | None = None
         self._driver: GraphDriver | None = None
+        self.read_only = False  # set by commands that only read (query_graph); the database is opened that way
 
     @property
     def ontology(self) -> Ontology:
@@ -52,7 +53,7 @@ class Runtime:
     @property
     def engine(self) -> OntologyEngine:
         if self._driver is None:
-            self._driver = open_driver(self.settings, self.ontology)
+            self._driver = open_driver(self.settings, self.ontology, read_only=self.read_only)
         return OntologyEngine(self.ontology, self._driver, actor=self.settings.actor)
 
     def close(self) -> None:
@@ -276,7 +277,19 @@ def validate(rt: Runtime) -> dict[str, Any]:
 @_command
 def call(rt: Runtime, tool: str, arguments: str | None) -> dict[str, Any]:
     """Invoke a tool by name with a JSON ARGUMENTS object (or - for stdin)."""
+    rt.read_only = TOOLS[tool].read_only
     return _run(rt, tool, _parse_json(arguments))
+
+
+@main.command("query")
+@click.argument("cypher")
+@click.option("--param", "params", multiple=True, help="name=value, referenced as $name (JSON values allowed).")
+@click.option("--limit", default=200, show_default=True, type=int, help="Maximum rows, 1-1000.")
+@_command
+def query_cmd(rt: Runtime, cypher: str, params: tuple[str, ...], limit: int) -> dict[str, Any]:
+    """Run a read-only Cypher query on the configured backend. Writes are refused by the database."""
+    rt.read_only = True
+    return rt.engine.query(cypher, _parse_pairs(params), limit)
 
 
 @main.command("db-path")
