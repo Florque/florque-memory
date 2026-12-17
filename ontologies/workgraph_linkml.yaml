@@ -28,6 +28,8 @@ enums:
         description: "Currently valid or in progress."
       done:
         description: "Completed or achieved."
+      cancelled:
+        description: "Stopped before completion. Kept for history, not used as context."
       archived:
         description: "No longer relevant. Kept for history, not used as context."
 
@@ -72,6 +74,18 @@ enums:
         description: "Standing rule or convention (brand, code style, process)."
       reference:
         description: "Background material that does not prescribe anything."
+
+  DeliverableKind:
+    description: What a work item produced.
+    permissible_values:
+      commit:
+        description: "A code change, identified by its commit SHA (put the SHA in uri as a commit URL or sha)."
+      pull_request:
+        description: "A pull or merge request. uri is its link."
+      document:
+        description: "A document or design artifact the work created. uri is where it lives."
+      other:
+        description: "Any other result."
 
   SignalKind:
     permissible_values:
@@ -127,7 +141,7 @@ slots:
     description: For WorkItem. Checkable conditions for "done".
   due: {range: date}
   uri:
-    description: For Document. Where the full content lives (path, URL, file id). The graph stores the summary, not the body.
+    description: For Document and Deliverable. Where the full content or result lives (path, URL, commit, file id). The graph stores the summary, not the body.
   observed_at: {range: datetime}
   value:
     description: For Signal. The measured value or the key quote or finding.
@@ -181,6 +195,13 @@ slots:
     range: Actor
     multivalued: false
     description: Accountability. "This Actor answers for it." One owner per node.
+    annotations: {edge: true}
+
+  produces:
+    range: Deliverable
+    multivalued: true
+    description: >-
+      Result. "This work item produced that." A done work item must have at least one deliverable.
     annotations: {edge: true}
 
   # ---- bridges to a domain ontology (optional; resolved when a project is merged).
@@ -262,7 +283,7 @@ classes:
         Creating or updating planned work. Start with an initiative that serves a goal;
         add epics only when an initiative needs structure. Default to kind=task.
       not_for: Outcomes or targets (Goal), written requirements (Document).
-    slots: [acceptance_criteria, due, part_of, serves, depends_on, scope, targets, addresses, changes, implements]
+    slots: [acceptance_criteria, due, part_of, serves, depends_on, produces, scope, targets, addresses, changes, implements]
     slot_usage:
       part_of:
         any_of: [{range: WorkItem}, {range: Project}]
@@ -277,6 +298,29 @@ classes:
         postconditions:
           slot_conditions:
             serves: {required: true}
+      - description: A done work item must have at least one deliverable.
+        preconditions:
+          slot_conditions:
+            status: {equals_string: done}
+        postconditions:
+          slot_conditions:
+            produces: {required: true}
+
+  Deliverable:
+    is_a: Node
+    description: "WHAT: The result of a work item: a commit, pull request or document it produced. BRANCH: execution (what came out)."
+    annotations:
+      branch: execution
+      use_when: >-
+        Recording what finished work produced. Create it, then link it from the work item with produces.
+      not_for: Planned work (WorkItem), or long-form knowledge consulted later (Document).
+    slots: [uri, part_of]
+    slot_usage:
+      part_of:
+        range: Project
+        required: true
+    attributes:
+      kind: {range: DeliverableKind, required: true}
 
   Document:
     is_a: Node
