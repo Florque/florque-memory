@@ -53,6 +53,12 @@ class OntologyMismatchError(DatabaseError):
     code = "ontology_mismatch"
 
 
+class QueryError(MemoryEngineError):
+    """A read-only query was refused or failed (wrong connection, syntax, or a write the database refused)."""
+
+    code = "query_failed"
+
+
 class DatabaseBusyError(DatabaseUnavailableError):
     """An embedded database file is locked by another process."""
 

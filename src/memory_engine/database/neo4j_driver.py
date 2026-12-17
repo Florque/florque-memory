@@ -15,10 +15,10 @@ import json
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any, TypeVar
 
-from neo4j import GraphDatabase
+from neo4j import READ_ACCESS, GraphDatabase
 from neo4j.exceptions import AuthError, DriverError, Neo4jError, ServiceUnavailable
 
-from ..core.errors import DatabaseError, DatabaseUnavailableError, NotFoundError
+from ..core.errors import DatabaseError, DatabaseUnavailableError, NotFoundError, QueryError
 from .base import META_ID, META_TABLE, Edge, EdgeTargets, GraphSchema, Node
 from .base import ident as _ident
 
@@ -59,15 +59,20 @@ def _native(value: Any) -> Any:
 
 
 class Neo4jDynamicDriver:
+    backend = "neo4j"
+
     def __init__(
         self,
         uri: str,
         auth: tuple[str, str],
         database: str | None = None,
         id_key: str = "id",
+        *,
+        read_only: bool = False,
         **driver_config: Any,
     ):
         self.uri = uri
+        self.read_only = read_only
         self._driver = GraphDatabase.driver(uri, auth=auth, **driver_config)
         self._database = database
         self._id = _ident(id_key)
@@ -80,12 +85,30 @@ class Neo4jDynamicDriver:
     def verify(self) -> None:
         self._driver.verify_connectivity()
 
-    def _session(self):
+    def _session(self, read: bool = False):
+        if read:  # the server refuses writes in a read-mode session
+            return self._driver.session(database=self._database, default_access_mode=READ_ACCESS)
         return self._driver.session(database=self._database)
 
     def _read(self, query: str, **params: Any) -> list[Any]:
         with self._session() as session:
             return session.execute_read(lambda tx: list(tx.run(query, **params)))
+
+    @_translated
+    def read_query(self, cypher: str, params: Mapping[str, Any]) -> tuple[list[str], list[list[Any]]]:
+        if not self.read_only:
+            raise QueryError("read-only queries need a read-only connection")
+
+        def work(tx: Any) -> tuple[list[str], list[list[Any]]]:
+            result = tx.run(cypher, **params)
+            columns = list(result.keys())
+            return columns, [[_native(v) for v in record.values()] for record in result]
+
+        try:
+            with self._session(read=True) as session:
+                return session.execute_read(work)
+        except Neo4jError as exc:
+            raise QueryError(f"query failed: {exc.message}") from exc
 
     def _node(self, raw: Any) -> Node:
         props = {k: _native(v) for k, v in dict(raw).items()}

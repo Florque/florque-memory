@@ -46,3 +46,13 @@ handle_agent_call(engine, "get_context", {"id": "init-wizard"})
 
 - [Engine](engine.md): the operations the tools call.
 - [CLI](cli.md): the same operations as commands.
+
+## Read-only queries: `query_graph`
+
+`query_graph` (CLI: `memory-engine query "<cypher>" [--param k=v] [--limit N]`) runs one read-only Cypher
+statement on the configured backend and returns `{backend, columns, rows, truncated}`. Rows are capped at
+`limit` (1-1000, default 200); `truncated` says whether more existed. The tool is marked `read_only`, so the
+CLI opens the database read-only for it. Other tools keep the read-write connection.
+
+The Cypher dialect is the backend's own, so a query can run on Ladybug and fail on Neo4j or the reverse.
+The result carries `backend`.

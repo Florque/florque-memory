@@ -30,6 +30,7 @@ from ..core.errors import (
     DatabaseError,
     DatabaseUnavailableError,
     NotFoundError,
+    QueryError,
     ValidationError,
 )
 from .base import META_ID, META_TABLE, Column, Edge, EdgeTargets, GraphSchema, Node, ident
@@ -90,8 +91,15 @@ def _is_lock_error(exc: Exception) -> bool:
 
 
 class LadybugDriver:
-    def __init__(self, path: str | Path = MEMORY, id_key: str = "id", lock_timeout: float = 5.0):
+    backend = "ladybug"
+
+    def __init__(
+        self, path: str | Path = MEMORY, id_key: str = "id", lock_timeout: float = 5.0, read_only: bool = False
+    ):
         self.path = str(path) if str(path) == MEMORY else str(Path(path).expanduser())
+        self.read_only = read_only
+        if read_only and self.path != MEMORY and not Path(self.path).exists():
+            raise DatabaseUnavailableError(f"No graph exists at {self.path} yet; create items first")
         self.id_key = id_key
         self._id = ident(id_key)
         self._lock = threading.RLock()
@@ -113,7 +121,7 @@ class LadybugDriver:
         delay = 0.05
         while True:
             try:
-                db = lb.Database(self.path)
+                db = lb.Database(self.path, read_only=self.read_only)
                 return db, lb.Connection(db)
             except RuntimeError as exc:
                 if not _is_lock_error(exc):
@@ -137,6 +145,18 @@ class LadybugDriver:
                     handle.close()
                 except Exception:  # noqa: BLE001 - closing twice or after a failure is fine
                     pass
+
+    def read_query(self, cypher: str, params: Mapping[str, Any]) -> tuple[list[str], list[list[Any]]]:
+        if not self.read_only:
+            raise QueryError("read-only queries need a read-only connection")
+        with self._lock:
+            try:
+                result = self._conn.execute(cypher, {k: _to_db(v) for k, v in params.items()})
+                columns = list(result.get_column_names())
+                rows = [[_from_db(v) for v in row] for row in result.get_all()]
+            except RuntimeError as exc:
+                raise QueryError(f"query failed: {exc}") from exc
+        return columns, rows
 
     def _rows(self, query: str, params: Mapping[str, Any] | None = None) -> list[list[Any]]:
         with self._lock:

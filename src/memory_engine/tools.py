@@ -20,6 +20,7 @@ class Tool:
     description: str
     params: dict[str, str]  # name -> description; a trailing "?" in the name marks it optional
     run: Callable[[OntologyEngine, Mapping[str, Any]], dict[str, Any]]
+    read_only: bool = False  # runs on a read-only connection; the CLI opens the database that way
 
 
 def _arg(args: Mapping[str, Any], name: str) -> Any:
@@ -91,6 +92,18 @@ TOOLS: dict[str, Tool] = {
             "Check the whole graph against the ontology.",
             {},
             lambda e, a: e.validate(),
+        ),
+        Tool(
+            "query_graph",
+            "Read-only Cypher on this graph, in the configured backend's dialect. Writes are refused by the database. "
+            "Use it for free-form analytics that the other tools cannot express.",
+            {
+                "cypher": "Cypher query, one statement, ending in RETURN",
+                "params?": "Parameters referenced as $name, e.g. {\"status\": \"done\"}",
+                "limit?": "Maximum rows, 1-1000, default 200",
+            },
+            lambda e, a: e.query(_arg(a, "cypher"), a.get("params"), int(a.get("limit", 200))),
+            read_only=True,
         ),
     ]
 }
