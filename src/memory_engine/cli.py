@@ -313,6 +313,21 @@ def db_path_cmd(rt: Runtime) -> dict[str, Any]:
     }
 
 
+@main.command("init")
+@_command
+def init_cmd(rt: Runtime) -> dict[str, Any]:
+    """Create this ontology's database (schema and identity stamp) if it does not exist yet. Writes no items."""
+    path = rt.settings.db_path or str(default_db_path(rt.ontology.name))
+    existed = path == ":memory:" or Path(path).exists()
+    rt.engine  # opening the read-write driver creates the file and stamps it
+    return {
+        "ontology": rt.ontology.name,
+        "backend": rt.settings.backend,
+        "path": path,
+        "created": not existed,
+    }
+
+
 @main.group()
 def skill() -> None:
     """Generate Agent Skills from ontologies."""
