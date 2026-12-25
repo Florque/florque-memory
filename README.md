@@ -1,7 +1,16 @@
 # florque-memory
 
 **A structured knowledge layer for agents and apps.**
+A structured, ontology-driven memory layer for AI coding agents.
+Most agent memory is just a bag of text that gets stuffed into the prompt. Plain text is poorly searchable, disconnected from related facts, and hard to update cleanly — agents end up re-deriving the same knowledge or inventing conflicting structure every session.
+**florque-memory** takes a different approach:
+•  You define what can be stored with a LinkML ontology (classes, fields, relationships).
+approach:
+•  The same ontology is turned into an Agent Skill (SKILL.md + tools) so Claude Code, Pi, and similar tools know exactly how to read and write the graph.
+•  Every write is validated against that ontology. Invalid data is rejected with a clear reason and nothing is changed — the agent can fix it and retry.
+•  Data lives in a simple local graph file (Ladybug by default; Neo4j optional). One file per ontology or project.
 
+The knowledge graph is meant to be built before the execution phase and then continuously updated on every execution step. Agents read structured context before they act, and they write back what they learn (decisions, findings, status changes, new links) so the next step — and the next session — starts from a consistent, up-to-date picture instead of a pile of stale notes.
 florque-memory stores what agents learn as a typed graph. You choose a **LinkML** ontology that
 defines the classes, fields and relationships allowed. Every write is validated against it, so the
 data stays structured and trustworthy even when many agents and sessions write to it over time.
