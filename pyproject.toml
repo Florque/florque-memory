@@ -17,6 +17,7 @@ neo4j = ["neo4j>=5.20"]
 [project.scripts]
 memory-engine = "memory_engine.cli:main"
 mem = "memory_engine.cli:main"
+memory-install = "memory_engine.installer:main"
 
 [dependency-groups]
 dev = [

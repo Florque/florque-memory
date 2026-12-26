@@ -185,9 +185,23 @@ def _add_bridge(classes: dict[str, ClassDef], domain: Ontology, bridge: Bridge, 
     return {**classes, source.name: replace(source, slots={**source.slots, bridge.name: slot})}
 
 
+def work_only_project(name: str, work: Ontology) -> Ontology:
+    """A project without a domain: the work ontology under the project's name. It records the same
+    module stamp as a merged project, so a domain can be added to it later."""
+    return replace(
+        work,
+        name=name,
+        title=name,
+        annotations={**work.annotations, "modules": {"work": work.name, "domain": None, "domain_prefix": None},
+                     "bridges": []},
+    )
+
+
 def load_project(manifest_path) -> Ontology:
-    """Read a project manifest, load its work and domain ontologies and bridges, and merge them."""
+    """Read a project manifest, load its ontologies and bridges, and merge them (or keep it work-only)."""
     manifest = load_manifest(manifest_path)
+    if manifest.domain is None:
+        return work_only_project(manifest.name, load_ontology(manifest.work))
     return merge_ontologies(
         manifest.name,
         load_ontology(manifest.work),

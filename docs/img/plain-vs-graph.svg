@@ -1,0 +1,74 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 630" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6b7280"/>
+    </marker>
+    <marker id="arrRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/>
+    </marker>
+  </defs>
+  <rect width="960" height="630" fill="#ffffff"/>
+  <text x="30" y="34" font-size="22" font-weight="bold" fill="#111827">Planning a birthday party</text>
+  <line x1="480" y1="60" x2="480" y2="620" stroke="#d1d5db" stroke-dasharray="6,6"/>
+  <text x="30" y="72" font-size="16" font-weight="bold" fill="#374151">Six files</text>
+  <rect x="30" y="90" width="130" height="110" rx="6" fill="#fafafa" stroke="#9ca3af"/>
+  <path d="M130,90 L160,120 L130,120 Z" fill="#e5e7eb" stroke="#9ca3af"/>
+  <text x="42" y="112" font-size="11" fill="#6b7280">.md</text>
+  <text x="95" y="152" font-size="15" text-anchor="middle" fill="#111827">Party plan</text>
+  <rect x="180" y="90" width="130" height="110" rx="6" fill="#fafafa" stroke="#9ca3af"/>
+  <path d="M280,90 L310,120 L280,120 Z" fill="#e5e7eb" stroke="#9ca3af"/>
+  <text x="192" y="112" font-size="11" fill="#6b7280">.md</text>
+  <text x="245" y="152" font-size="15" text-anchor="middle" fill="#111827">Main meal</text>
+  <rect x="330" y="90" width="130" height="110" rx="6" fill="#fafafa" stroke="#9ca3af"/>
+  <path d="M430,90 L460,120 L430,120 Z" fill="#e5e7eb" stroke="#9ca3af"/>
+  <text x="342" y="112" font-size="11" fill="#6b7280">.md</text>
+  <text x="395" y="152" font-size="15" text-anchor="middle" fill="#111827">Guest list</text>
+  <rect x="30" y="240" width="130" height="110" rx="6" fill="#fafafa" stroke="#9ca3af"/>
+  <path d="M130,240 L160,270 L130,270 Z" fill="#e5e7eb" stroke="#9ca3af"/>
+  <text x="42" y="262" font-size="11" fill="#6b7280">.md</text>
+  <text x="95" y="302" font-size="15" text-anchor="middle" fill="#111827">Peter</text>
+  <rect x="180" y="240" width="130" height="110" rx="6" fill="#fafafa" stroke="#9ca3af"/>
+  <path d="M280,240 L310,270 L280,270 Z" fill="#e5e7eb" stroke="#9ca3af"/>
+  <text x="192" y="262" font-size="11" fill="#6b7280">.md</text>
+  <text x="245" y="302" font-size="15" text-anchor="middle" fill="#111827">Anna</text>
+  <rect x="330" y="240" width="130" height="110" rx="6" fill="#fafafa" stroke="#9ca3af"/>
+  <path d="M430,240 L460,270 L430,270 Z" fill="#e5e7eb" stroke="#9ca3af"/>
+  <text x="342" y="262" font-size="11" fill="#6b7280">.md</text>
+  <text x="395" y="302" font-size="15" text-anchor="middle" fill="#111827">Mark</text>
+  <text x="30" y="400" font-size="15" fill="#111827">Their names say nothing about each other.</text>
+  <text x="30" y="424" font-size="15" fill="#111827">To know whether the party is safe for everyone,</text>
+  <text x="30" y="446" font-size="15" fill="#111827">you would have to open all six.</text>
+  <text x="30" y="492" font-size="13" fill="#6b7280">Walnuts is not a file: it is an ingredient inside one.</text>
+  <text x="500" y="72" font-size="16" font-weight="bold" fill="#374151">The same items as a graph</text>
+  <rect x="510" y="96" width="150" height="44" rx="8" fill="#dbeafe" stroke="#2563eb"/>
+  <text x="585.0" y="123" font-size="14" text-anchor="middle" fill="#111827">Party plan</text>
+  <rect x="710" y="96" width="150" height="44" rx="8" fill="#dbeafe" stroke="#2563eb"/>
+  <text x="785.0" y="123" font-size="14" text-anchor="middle" fill="#111827">Main meal</text>
+  <rect x="510" y="196" width="150" height="44" rx="8" fill="#dbeafe" stroke="#2563eb"/>
+  <text x="585.0" y="223" font-size="14" text-anchor="middle" fill="#111827">Guest list</text>
+  <rect x="710" y="196" width="150" height="44" rx="8" fill="#ffedd5" stroke="#ea580c"/>
+  <text x="785.0" y="223" font-size="14" text-anchor="middle" fill="#111827">Walnuts</text>
+  <rect x="710" y="296" width="150" height="44" rx="8" fill="#fee2e2" stroke="#dc2626"/>
+  <text x="785.0" y="323" font-size="14" text-anchor="middle" fill="#111827">Peter</text>
+  <rect x="710" y="396" width="150" height="44" rx="8" fill="#dbeafe" stroke="#2563eb"/>
+  <text x="785.0" y="423" font-size="14" text-anchor="middle" fill="#111827">Anna</text>
+  <rect x="710" y="496" width="150" height="44" rx="8" fill="#fee2e2" stroke="#dc2626"/>
+  <text x="785.0" y="523" font-size="14" text-anchor="middle" fill="#111827">Mark</text>
+  <line x1="660" y1="118" x2="710" y2="118" stroke="#6b7280" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="685" y="110" font-size="12" font-style="italic" fill="#374151" text-anchor="middle">serves</text>
+  <line x1="585" y1="140" x2="585" y2="196" stroke="#6b7280" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="592" y="172" font-size="12" font-style="italic" fill="#374151" text-anchor="start">guests</text>
+  <line x1="785" y1="140" x2="785" y2="196" stroke="#dc2626" stroke-width="3" marker-end="url(#arrRed)"/>
+  <text x="792" y="172" font-size="12" font-style="italic" fill="#dc2626" text-anchor="start">contains</text>
+  <line x1="785" y1="296" x2="785" y2="240" stroke="#dc2626" stroke-width="3" marker-end="url(#arrRed)"/>
+  <text x="792" y="272" font-size="12" font-style="italic" fill="#dc2626" text-anchor="start">allergic to</text>
+  <line x1="660" y1="220" x2="710" y2="318" stroke="#6b7280" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="660" y1="220" x2="710" y2="418" stroke="#6b7280" stroke-width="2" marker-end="url(#arr)"/>
+  <line x1="660" y1="220" x2="710" y2="518" stroke="#6b7280" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="600" y="262" font-size="12" font-style="italic" fill="#374151" text-anchor="end">invites</text>
+  <line x1="785" y1="440" x2="785" y2="496" stroke="#dc2626" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrRed)"/>
+  <text x="792" y="472" font-size="12" font-style="italic" fill="#dc2626" text-anchor="start">ex partner of</text>
+  <text x="510" y="566" font-size="15" font-weight="bold" fill="#dc2626">The main meal contains walnuts.</text>
+  <text x="510" y="588" font-size="15" font-weight="bold" fill="#dc2626">Peter is allergic to walnuts.</text>
+  <text x="510" y="610" font-size="15" font-weight="bold" fill="#dc2626">Mark is Anna's ex: inviting both is unsafe.</text>
+</svg>

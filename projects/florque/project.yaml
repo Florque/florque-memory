@@ -1,5 +1,5 @@
 # Project memory for this repo: workgraph (plans and work) + architecture (systems and findings).
-# Install with: scripts/install-skill.sh --project projects/florque/project.yaml .claude/skills
+# Install with: ./install.sh (answer the project folder, the work and domain ontologies and the bridges above)
 name: florque
 work: workgraph
 domain: architecture

@@ -149,7 +149,7 @@ db: ./memory/payments.lbdb       # optional
 ```
 
 ```sh
-scripts/install-skill.sh --project payments.yaml claude
+./install.sh   # answer "payments-platform" for the project name and the file paths above for the ontologies
 ```
 
 The installer validates both ontologies and the bridges, merges them, and writes one skill. The skill folder

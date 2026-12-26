@@ -101,14 +101,15 @@ DEFAULT_DOMAIN_PREFIX = "dom"
 
 @dataclass(frozen=True)
 class ProjectManifest:
-    """An umbrella project: one work ontology plus one domain ontology, stored in one database.
+    """A project: one work ontology, plus an optional domain ontology, stored in one database.
 
-    The manifest only references ontologies; it carries no schema content.
+    Without a domain the project is work-only. It keeps the project's name, so a domain can be added
+    to it later. The manifest only references ontologies; it carries no schema content.
     """
 
     name: str
     work: Path
-    domain: Path
+    domain: Path | None = None
     domain_prefix: str = DEFAULT_DOMAIN_PREFIX
     source: Path | None = None
     db: str | None = None  # absolute database file, or ":memory:"; None = the default data-dir file
@@ -140,9 +141,6 @@ def load_manifest(path: str | os.PathLike) -> ProjectManifest:
     name = data.get("name")
     if not isinstance(name, str) or not name.strip():
         raise OntologyError(f"Project manifest `{source}` needs a non-empty `name`")
-    if not data.get("domain"):
-        raise OntologyError(f"Project manifest `{source}` needs a `domain` ontology")
-
     def locate(key: str, ref: str, resolver=resolve_ontology) -> Path:
         if not isinstance(ref, str):
             raise OntologyError(f"`{key}` in `{source}` must be a bundled name or a file path")
@@ -152,14 +150,18 @@ def load_manifest(path: str | os.PathLike) -> ProjectManifest:
         return resolver(ref)
 
     work = locate("work", data.get("work") or DEFAULT_WORK_ONTOLOGY)
-    domain = locate("domain", data["domain"])
-    if work == domain:
-        raise OntologyError("`work` and `domain` must be different ontologies")
+    domain = None
+    if data.get("domain") is not None:
+        domain = locate("domain", data["domain"])
+        if work == domain:
+            raise OntologyError("`work` and `domain` must be different ontologies")
     prefix = data.get("domain_prefix", DEFAULT_DOMAIN_PREFIX)
     if not isinstance(prefix, str):
         raise OntologyError(f"`domain_prefix` in `{source}` must be a string")
     bridges = None
     if data.get("bridges") is not None:
+        if domain is None:
+            raise OntologyError(f"Project manifest `{source}` has `bridges` but no `domain` to bridge to")
         bridges = locate("bridges", data["bridges"], resolve_bridges)
     db = _manifest_db(source, data.get("db"))
     return ProjectManifest(

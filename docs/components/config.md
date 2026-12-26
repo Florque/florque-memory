@@ -51,7 +51,7 @@ Passing both `--ontology` and `--project` is an error. In project mode the envir
 Rules:
 
 - `name` is required and non-empty.
-- `domain` is required.
+- `domain` is optional. Without it the project is work-only and keeps the project's name; `bridges` needs a `domain`.
 - `work` defaults to `workgraph`; `domain_prefix` defaults to `dom`.
 - `bridges` is optional: a bridges file path, or a bundled bridge set name (`ontologies/bridges/<name>.yaml`, see `bundled_bridges()`).
 - `db` is an optional file path, resolved against the manifest's folder, or `:memory:`. It must be quoted

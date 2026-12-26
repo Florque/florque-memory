@@ -38,8 +38,11 @@ my-project/
 ```
 
 ```sh
-scripts/install-skill.sh --project my-project/.memory/project.yaml my-project/.claude/skills
+./install.sh      # asks for the project folder and the ontologies; the manifest is written to <project>/.agents/memory/
 ```
+
+To keep the graph next to the project instead of in `.agents/memory/`, answer the database question with a path
+inside the project, such as `my-project/.memory/graph/payments.lbdb`.
 
 Then:
 
@@ -63,8 +66,8 @@ export MEMORY_PROJECT=$PWD/payments.yaml      # or set it once for the session
 Or build a skill for the project:
 
 ```sh
-memory-engine skill build-project payments.yaml
-scripts/install-skill.sh --project payments.yaml claude
+memory-engine skill build-project payments.yaml --out ./payments-memory   # a skill folder, for a manual setup
+./install.sh                                                             # the interactive installer, which does this for you
 ```
 
 ## 3. How the domain is named in the graph

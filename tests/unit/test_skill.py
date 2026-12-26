@@ -160,22 +160,11 @@ def test_wrapper_pins_its_ontology(tmp_path):
 
 
 @pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
-def test_install_script(tmp_path):
-    ontology_file = tmp_path / "recipes.yaml"
-    ontology_file.write_text(yaml.safe_dump(RECIPES))
-    agents = tmp_path / "agents"
-    agents.mkdir()
-    (agents / "graph-memory").symlink_to(tmp_path / "gone")  # stale link from the old layout
+def test_install_sh_needs_uv(tmp_path):
+    # the installer itself is tested in test_installer.py; here only the bootstrap's guard
     result = subprocess.run(
-        ["sh", str(ROOT / "scripts" / "install-skill.sh"), str(ontology_file), str(agents)],
-        env=_env(tmp_path), capture_output=True, text=True, timeout=120,
+        ["sh", str(ROOT / "install.sh")], env={"PATH": "/bin"}, capture_output=True, text=True, timeout=60,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
-    link = agents / "recipe-book-memory"
-    assert link.is_symlink() and link.resolve() == (tmp_path / "data" / "skills" / "recipe-book-memory").resolve()
-    assert (link / "SKILL.md").exists()
-    assert not (agents / "graph-memory").is_symlink()
+    assert result.returncode == 1 and "uv is required" in result.stderr
 
-    bad = subprocess.run(["sh", str(ROOT / "scripts" / "install-skill.sh"), "nope", str(agents)],
-                         env=_env(tmp_path), capture_output=True, text=True, timeout=120)
-    assert bad.returncode == 1 and "workgraph" in bad.stderr and "bundled:" in bad.stderr
+

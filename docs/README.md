@@ -27,7 +27,7 @@ main components work.
 | [Guide and casting](components/guide-and-casting.md) | `core/guide.py`, `core/casting.py` | Agent-facing ontology guide; loose input to typed values |
 | [Agent tools](components/tools.md) | `tools.py` | JSON tool registry for agent frameworks |
 | [CLI](components/cli.md) | `cli.py` | The `mem` / `memory-engine` command line |
-| [Scripts](components/scripts.md) | `scripts/` | Skill installation and the Ladybug Explorer viewer |
+| [Scripts](components/scripts.md) | `install.sh`, `scripts/` | The interactive project installer and the Ladybug Explorer viewer |
 | [Errors](components/errors.md) | `core/errors.py` | Error types, codes and exit codes |
 
 ## How the pieces fit

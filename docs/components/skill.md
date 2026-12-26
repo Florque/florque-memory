@@ -59,4 +59,4 @@ against Ladybug, so a skill's examples are always valid for its ontology. The ri
 ## Related
 
 - [Project mode](../guides/project-mode.md): what a project skill contains.
-- [Scripts](scripts.md): `install-skill.sh` builds the skill and links it into agent folders.
+- [Scripts](scripts.md): `install.sh` installs the toolkit and the skill into a project.

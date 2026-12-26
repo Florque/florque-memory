@@ -403,3 +403,25 @@ def test_project_skill_copy_carries_the_resolved_database_path(tmp_path, monkeyp
 
     monkeypatch.chdir(tmp_path)  # loading the copy from elsewhere gives the same database path
     assert load_manifest(out / "references" / "project.yaml").db == copied["db"]
+
+
+def test_work_only_manifest_is_a_project_named_after_itself(tmp_path):
+    from memory_engine.core.identity import identity_of
+    from memory_engine.core.project import load_project
+
+    manifest = tmp_path / "shop.yaml"
+    manifest.write_text("name: shop\nwork: workgraph\n", encoding="utf-8")
+    ontology = load_project(manifest)
+    assert ontology.name == "shop"
+    assert "WorkItem" in ontology.classes and not any(c.startswith("dom_") for c in ontology.classes)
+    assert identity_of(ontology)["kind"] == "project"
+    assert identity_of(ontology)["domain"] is None
+
+
+def test_work_only_manifest_cannot_declare_bridges(tmp_path):
+    from memory_engine.config import load_manifest
+
+    manifest = tmp_path / "shop.yaml"
+    manifest.write_text("name: shop\nbridges: workgraph-architecture\n", encoding="utf-8")
+    with pytest.raises(OntologyError, match="has `bridges` but no `domain`"):
+        load_manifest(manifest)
