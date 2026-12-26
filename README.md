@@ -1,74 +1,202 @@
 # florque-memory
 
+**A shared, structured memory for AI agents and the people who work with them.**
+
+AI agents such as Claude Code forget everything when a session ends. florque-memory gives them a place to
+keep what they learn about your project, how the pieces connect, and why things are the way they are. The
+next session, or a different agent, picks up from there.
+
+**For engineers:** With a knowledge of what is agentic AI you may skip till the section [For developers](#for-developers).
+
 ## The problem
 
-Working with agents, it is impossible to put all the context into a hand-written prompt. The
-knowledge and principles behind a project have to be shared with every agent and every session,
-and they keep growing: decisions, components, features, why things are built the way they are.
+An AI agent knows only what you tell it. You can't fit a whole project into one prompt: the decisions, the
+rules, the history, who is responsible for what, and why. And that knowledge keeps growing.
 
-Storing all of it in Markdown or any other plain text works at first, then stops working. Files
-get long, overlap and contradict each other, and nobody can tell which part still holds. Finding
-the right fact means reading everything, and the links between facts (this feature needs that
-one, this task delivered that change, this component exists because of that decision) are lost
-inside prose.
+The usual fix is a folder of notes in plain text or Markdown (`.md` files). It works at first. Then the notes
+get long, overlap and contradict each other, and nobody knows which one still holds. To find one fact, the
+agent has to read a lot of text. Worse, the *connections* between facts are buried in sentences, or were never
+written down.
 
-What is needed is a dynamic, structured way to store and retrieve knowledge: a **graph**.
+## The idea: a graph instead of a pile of notes
 
-Think of notes for a birthday party: one file for the party plan, one for the main meal, one for each
-guest. Each file is a *node*. The connections between them (who is invited, what the meal contains, who
-is allergic to what) are *links*, and a set of nodes joined by links is a **graph**. Each link has a name,
-so "contains" and "allergic to" are different, and you can follow them one step at a time.
+Imagine you are planning a birthday party, with one note for the plan, one for the main meal, one for the
+guest list and one for each guest.
 
-An **ontology** is the description of the graph: what kinds of entry it holds, how each one is stored, and
-which relationships are expected between them. In the party example it says that a *person* can be *allergic
-to* an *ingredient*, a *dish* *contains* ingredients, a *guest list* *invites* people, and two people can be
-*ex partners of* each other. It is written once, and every write is checked against it, so the notes stay
-consistent even when many agents write to them.
+![Six Markdown files on the left, the same items connected as a graph on the right](docs/img/plain-vs-graph.svg)
 
-![Plain text versus graph: six Markdown files on the left, the same items as a graph on the right](docs/img/plain-vs-graph.svg)
+On the left, nothing looks wrong. On the right, the same information is connected, and two problems stand out:
 
-*Left: six files whose names say nothing about each other. Right: the same items as a graph. Following the
-links shows that the main meal contains walnuts, Peter is allergic to walnuts, and Mark is Anna's ex, so
-inviting both is unsafe.*
+- The main meal *contains* walnuts, and Peter is *allergic to* walnuts.
+- Anna and Mark are both invited, and Mark is Anna's *ex*. Seat them together at your own risk.
 
-florque-memory stores work- and domain-related information as a graph of interconnected items.
-The connections are logical, not only semantic. For example, a task *produces* a deliverable,
-which *realizes* a component, and a feature *requires* another feature *because* of a stated reason. An agent can follow those links
-to get exactly the context a task needs, and the ontology guarantees that every write keeps the
-graph consistent.
+No single note says "this party has a problem". You see it only by following the connections.
 
-**A structured knowledge layer for agents and apps.**
+That is a **graph**: items (*nodes*) joined by named connections (*links*, also called *edges* or
+*relationships*). The name matters. "Contains" and "allergic to" both lead to walnuts, but they mean very
+different things. A text search finds notes that *mention* walnuts; a graph also records *how* each item
+relates to them.
 
-florque-memory stores what agents learn as a typed graph, defined by **LinkML** ontologies. An ontology
-says which classes exist, which fields and relationships are allowed, and what each one is for. Every write
-is validated against it, so the data stays structured and trustworthy even when many agents and sessions
-write to it over time.
+## The rulebook: an ontology
 
-You use it in one of two ways:
+A graph with no rules soon turns into another mess. One agent writes "guest", another writes "invitee", and a
+third links Peter to the wrong thing.
 
-- **Work only.** The bundled `workgraph` ontology covers plans and delivery: projects, goals, initiatives,
-  tasks, documents, signals and the results of work. It is enough to track what is planned and done.
-- **Work and domain.** Add your own domain ontology to describe what the project is made of: features,
-  components, decisions, and the principles and reasons behind them. A bridges file links the two, so a
-  task can point at the domain items it changes.
+An **ontology** is the description of what to store in the graph, how to store it, and which relationships to
+expect between the entries. For the party, it would say:
 
-The ontology is also the agent's guide. Each class carries a *use when* and a *not for* note, and the
-generated skill tells the agent which classes matter, which links to follow and how to write and read them.
-So an agent does not need the whole project in its prompt. It asks the graph for what the task needs, and
-stores what it learns in the right place.
+| The ontology defines | Party example |
+|---|---|
+| What kinds of entry exist (*classes*) | person, dish, ingredient, guest list |
+| What to write down about each (*fields*) | a person has a name; a dish has a name and a serving time |
+| Which links are allowed (*relationships*) | a dish *contains* an ingredient; a person is *allergic to* an ingredient |
+| What is mandatory (*rules*) | every dish must list its ingredients |
 
-Each ontology becomes an [Agent Skill](#install-a-skill). Agents can search and load context safely, 
-and they can create and update records safely. An invalid write is rejected with the reasons and changes nothing, so the agent fixes it and retries.
+Think of a paper form: it has labelled boxes, some are required, and the clerk hands it back if you leave one
+empty. florque-memory is that clerk. It checks every entry against the ontology **before** saving it. If
+something is wrong, nothing is saved, and the agent is told exactly what to fix.
 
-Nothing is hard-coded: change the ontology, and the skill, validation and agent guide all follow.
-By default the data lives in [Ladybug](https://github.com/LadybugDB/ladybug), an embedded graph
-database stored in one file with no server. [Neo4j](#neo4j-backend) is optional.
+A real example: an agent tries to mark a task as done without saying what came out of it. The reply is:
 
-A memory can hold just a work ontology (plans, goals, what is done) or also a
-domain ontology (for software domain: systems, components, findings) in one graph, linked by [bridges](#project-mode-work--domain-in-one-memory) to have graph branches connected.
+> `produces` is required (required when status=done: A done work item must have at least one deliverable.)
 
-A minimal domain ontology for a software project could look like this. It has three classes: what the
-system *provides*, what it is *made of*, and why it is built that way.
+The check covers structure, not truth. It makes sure a dish lists its ingredients; it can't know whether you
+listed the right ones. That is why new entries normally start as `proposed`, until someone accepts them.
+
+## What you can keep in it
+
+A memory has one or two parts.
+
+**1. Work: what we are doing.** This part is ready to use and is called `workgraph`. It covers projects, goals,
+tasks, documents, observations (such as feedback or a metric), people, and *deliverables*: the results of
+finished work, such as a document or a code change.
+
+**2. Domain: what we know.** "Domain" simply means your subject area. This part is optional, and you decide
+what goes in it:
+
+| If your project is… | the domain could hold… | and answer questions like… |
+|---|---|---|
+| a software product | features, components, decisions | Why was it built this way? What breaks if we change it? |
+| a marketing campaign | audiences, messages, claims, channels | Which published pieces use a claim we just withdrew? |
+| a novel | characters, places, events, plot threads | Who already knows the secret by chapter 7? |
+
+Domain descriptions for [software architecture and family history](#ready-made-ontologies) are included. For
+anything else, you describe your own, and [an agent can draft it for you](#describe-your-own-domain).
+
+**Bridges** connect the two parts, so a task can point to the things it affects. In the campaign example,
+the task "rewrite the landing page" could be linked to the message it changes. Months later you can ask what
+was done about that message, and why.
+
+## How it works day to day
+
+1. You talk to your agent as usual: "Plan the spring campaign and break it into tasks."
+2. The agent has a **skill**: a set of instructions, generated from your ontology, that explains what the
+   memory holds and how to read and write it.
+3. Before working, it looks up the entries that matter and follows their links, instead of reading everything.
+4. As it learns or finishes something, it saves that to the graph. Every entry is checked first.
+5. The next session, or another agent, starts from there.
+
+The graph is stored in a file on your computer. There is no server to run and no account to create. Your
+agent does see the entries it looks up, so whatever AI service it uses processes them like the rest of your
+conversation.
+
+## Install
+
+You need a Mac or Linux computer, a terminal, [git](https://git-scm.com/), and
+[uv](https://docs.astral.sh/uv/) (a free tool that installs Python programs). You also need at least one
+supported agent: Claude Code, Codex or Pi.
+
+1. Download florque-memory:
+
+   ```sh
+   git clone https://github.com/Florque/florque-memory.git
+   ```
+
+2. Start the installer:
+
+   ```sh
+   cd florque-memory && ./install.sh
+   ```
+
+3. Answer its questions, one at a time. Only the first has no default; for the others you can press Enter.
+
+   | Question | What it means |
+   |---|---|
+   | Project folder | The folder you work in with your agent |
+   | Project name | Used to name the memory and the skill |
+   | Work ontology | The rulebook for work. Keep `workgraph` unless you have your own |
+   | Domain ontology | The rulebook for your subject: `architecture`, `family_tree`, your own file, or `none` |
+   | Domain prefix | A short label that keeps domain names apart from work names. Keep `dom` |
+   | Bridges | The file that connects work and domain, or `none` |
+   | Agents | Which of `claude`, `codex` and `pi` you use |
+   | Database file | Where the graph is stored. The suggested place is fine |
+
+   The prefix and bridges questions appear only if you choose a domain.
+
+4. Check the summary and confirm. Then start a **new** agent session in your project folder, so the agent
+   picks up the skill.
+
+Good to know:
+
+- **Choose the domain before you start filling the memory.** Adding one to a memory that already has entries is
+  not supported yet: the existing database refuses to open, to protect its contents.
+- **Back up your memory.** It is one file, `.agents/memory/<name>.lbdb` in your project. The installer tells git
+  to ignore it, so pushing your project does **not** save a copy. Copy the file while no agent is using it.
+- **Don't move or delete the downloaded `florque-memory` folder.** The installed tool runs from it.
+- **Changed an ontology or a bridges file?** Run `./install.sh` again with the same answers. Your stored entries
+  are kept.
+
+[What the installer creates](#what-the-installer-creates) lists every file.
+
+## Use it
+
+Ask in your own words. The agent works out which entries to read or write.
+
+**Plan and track work** (with `workgraph`):
+
+> Create a project for our spring campaign, with the goal of 500 newsletter sign-ups by the end of May.
+
+> Plan an initiative for the launch and break it into tasks.
+
+> Which tasks are still open? Group them by initiative.
+
+> The landing page copy is finished. Mark the task as done and link the document.
+
+> Save this customer feedback and connect it to the sign-up goal: "I couldn't tell what I was signing up for."
+
+**Research a family history** (with `family_tree`):
+
+> Record that Ivan Petrov was born in 1902 in Tula, son of Pyotr and Anna. Source: Tula metric book 1902, entry 114.
+
+> What do we know about Ivan Petrov's parents, and what is still unproven?
+
+If the agent answers from general knowledge instead, mention the memory: "Check the project memory first."
+
+## Describe your own domain
+
+An ontology is a text file in a format called **YAML**: indented lines of `name: value`. It follows an open
+standard for describing data, [LinkML](https://linkml.io/). You don't have to write it by hand. Open the
+`florque-memory` folder with your agent and describe your subject:
+
+> Create a LinkML ontology for our marketing: audiences, messages, claims and channels. A message targets an
+> audience and relies on claims. Every claim needs a source. Follow `docs/guides/writing-ontologies.md` and the
+> examples in `ontologies/`. Give every class `use_when` and `not_for` notes. Save it as
+> `marketing_linkml.yaml`. Also write a bridges file that links tasks to the messages they change.
+
+Read the result as you would read a form before printing it. Are these the things you care about? Are the
+links between them right? Then run `./install.sh` and give it the two files. If something in them isn't
+supported, the installer says what; paste that message back to your agent to fix.
+
+### What an ontology file looks like
+
+Here is a small one for a software project. It describes three kinds of entry: what the system *provides*
+(Feature), what it is *made of* (Component), and *why* it is built that way (Decision).
+
+How to read it:
+
+- `classes`, at the bottom, are the kinds of entry. `use_when` and `not_for` tell the agent which one to pick.
+- `slots` are the fields and links. The ones marked `edge: true` are links; `range` says what they point to.
+- `depends_on` must carry a `reason`. An agent can't record that one component needs another without saying why.
 
 ```yaml
 id: https://example.com/software-domain
@@ -127,182 +255,122 @@ classes:
     slots: [id, name, summary]
 ```
 
+The full guide, including bridges, is [Writing ontologies](docs/guides/writing-ontologies.md).
 
+## Ready-made ontologies
 
-> The Python package and CLI are named `memory-engine`.
+| Name | Use it as | What it describes | Based on |
+|---|---|---|---|
+| `workgraph` | work | Projects, goals, initiatives, epics, tasks and bugs, deliverables, documents, signals (observations), and actors (people, teams, agents) | OKRs (goals with measurable results) and agile planning (big work split into smaller pieces) |
+| `architecture` | domain | How a software system is built: systems, components, interactions, data, flows, quality objectives, decisions, findings (problems discovered), improvements | A minimal general-purpose model |
+| `family_tree` | domain, or on its own as the work ontology | Trees, people, families, life events, places, and sources with their reliability. Claims stay `proposed` until a source confirms them | [GEDCOM 7](https://gedcom.io/specifications/FamilySearchGEDCOMv7.html), the standard format of genealogy software |
 
-## Documentation
+A ready-made bridges file, `workgraph-architecture`, connects the first two.
+
+## See the graph
+
+You can browse the graph in your web browser with Ladybug Explorer. This needs
+[Docker](https://www.docker.com/) to be running. From the `florque-memory` folder:
+
+```sh
+MEMORY_DB_PATH=/path/to/project/.agents/memory/<name>.lbdb scripts/explore.sh
+```
+
+Then open <http://localhost:8000>. The first start takes a few minutes. You see a *snapshot*, a copy made at that
+moment, so run the command again to see newer entries. More options are in
+[Explorer details](#explorer-details).
+
+## Words used here
+
+| Term | Plain meaning | Party example |
+|---|---|---|
+| **Agent** | An AI assistant that can take actions, such as reading and writing files | The helper planning the party |
+| **Graph** | Items joined by named connections | The right side of the picture |
+| **Node** | One item in the graph | Peter |
+| **Link**, edge, relationship | A named connection between two items | *allergic to* |
+| **Ontology** | The rulebook: what to store, how, and which links to expect | "A dish contains ingredients" |
+| **Class** | A kind of item | Person |
+| **Slot** | A field or a link that a class can have | name, *allergic to* |
+| **Domain** | Your subject area | Party planning |
+| **Bridge** | A link from the work part to the domain part | The task "order food" changes the main meal |
+| **Skill** | Generated instructions that teach an agent to use the memory | The note for the helper: "check allergies here" |
+| **Manifest** | A short file saying which ontologies and database a project uses | The cover page of the party folder |
+
+---
+
+## For developers
+
+From here on, the README assumes you are comfortable with a command line and YAML. The Python package and main
+command are named `memory-engine`; `mem` is a short alias.
 
 - [Documentation index](docs/README.md): every component, with its code and purpose.
-- [Writing ontologies](docs/guides/writing-ontologies.md): how to write a domain ontology and a bridges file, and what the engine checks.
-- [Project mode](docs/guides/project-mode.md): work and domain ontologies in one memory, and the bridges between them.
+- [Writing ontologies](docs/guides/writing-ontologies.md): domain ontologies, bridges files, and what the engine checks.
+- [Project mode](docs/guides/project-mode.md): work and domain ontologies in one memory.
 - [Database identity](docs/guides/database-identity.md): why a database refuses to open with the wrong ontology.
 
-## Install into a project
+Nothing about a domain is hard-coded: the skill, the validation and the agent guide are all derived from the
+ontology. Data is stored in [Ladybug](https://github.com/LadybugDB/ladybug), an embedded graph database, or
+optionally in [Neo4j](#neo4j-backend).
 
-The toolkit (the memory CLI, the database and the skills) is installed into your project, under
-`.agents/`, so each project has its own memory. Prerequisite: [uv](https://docs.astral.sh/uv/).
+### What the installer creates
 
-1. Clone florque-memory:
+```
+<project>/.agents/
+  .gitignore                excludes the three folders below
+  venv/                     the memory-engine CLI, for this project only
+  memory/project.yaml       the project manifest
+  memory/<name>.lbdb        the database, created on first use (unless you chose another path)
+  skills/<name>-memory/     the generated skill
+<project>/.claude/skills/<name>-memory   relative link to the skill, for Claude Code
+```
 
-   ```sh
-   git clone git@github.com:Florque/florque-memory.git florque-memory
-   ```
+Codex and Pi read `.agents/skills/` directly. Claude Code reads `.claude/skills/`, so it gets a link. The skill's
+`scripts/mem` wrapper runs the project's own CLI against the project's database, whatever is installed globally.
+The CLI is an editable install of your clone. Details: [Scripts](docs/components/scripts.md).
 
-2. Run the installer from the clone:
+### Project manifest
 
-   ```sh
-   cd florque-memory && ./install.sh
-   ```
-
-3. The installer asks one question at a time. You give the project folder (required), a name, the work
-   ontology (default `workgraph`), the domain ontology (a bundled name, a YAML file, or `none`), the
-   bridges between them, the agents to set up (`claude`, `codex`, `pi`), and the database file. Each
-   answer is checked before the next question.
-
-4. After you confirm the summary, it installs:
-
-   ```
-   <project>/.agents/
-     venv/                     the memory-engine CLI, for this project only
-     memory/project.yaml       the project manifest: work ontology, and the domain if you chose one
-     skills/<name>-memory/     the generated skill; Codex and Pi read this folder directly
-   <project>/.claude/skills/<name>-memory   a link to the skill, for Claude Code
-   ```
-
-   The database is `.agents/memory/<name>.lbdb` unless you choose another file. The generated `scripts/mem`
-   in each skill runs the project's CLI and uses that database.
-
-Re-run `./install.sh` after you edit an ontology, a bridges file or the answers. It regenerates the skill and
-refreshes the CLI. The database is never touched. The `venv/`, `memory/` and `skills/` folders are generated
-per machine, so the installer writes a `.agents/.gitignore` that ignores them.
-
-What each agent reads:
-
-| Agent | Where it looks for project skills | Set up by the installer |
-|---|---|---|
-| Claude Code | `.claude/skills/` | a relative link to `.agents/skills/<name>-memory` |
-| Codex | `.agents/skills/` | nothing; it reads the folder |
-| Pi | `.agents/skills/` | nothing; it reads the folder |
-
-The installer needs an editable clone: the project CLI points at the clone, so keep it where it is.
-Start a new agent session in the project to load the skill.
-
-## Use it from Claude
-
-You talk to Claude normally, and the skill tells it how to use the graph. Before writing, it reads
-the ontology and searches for existing records, so it updates them instead of creating duplicates.
-New records start as `proposed` until someone accepts them.
-
-### With a bundled ontology
-
-With `workgraph-memory` installed:
-
-> What projects are currently in the workgraph?
-
-> Add a project for the florque-memory app, with two objectives: reliable skills and MCP-based install.
-
-> Plan an initiative for LLM evals of the generated skills. Break it into epics and tasks.
-
-> Which work items are still open? Group them by initiative.
-
-> Log a bug under the eval harness epic: runs leak into the real database when MEMORY_DATA_DIR is unset.
-
-With `family-tree-memory` installed:
-
-> Record that Ivan Petrov was born in 1902 in Tula, son of Pyotr and Anna. Source: Tula metric book 1902, entry 114.
-
-> What do we know about Ivan Petrov's parents, and what is still unproven?
-
-### With a custom ontology
-
-Describe your domain and let Claude draft the ontology:
-
-> Create a LinkML ontology for tracking customer orders, products and suppliers. Follow the
-> conventions of the ontologies in `ontologies/`: `use_when` / `not_for` annotations on every
-> class, and only the supported LinkML subset from the README. Save it as `orders_linkml.yaml`.
-
-Then install it into your project with `./install.sh`, choosing `./orders_linkml.yaml` as the domain
-ontology (or as the work ontology for a work-only memory), and start using it in a new session.
-
-> Add supplier Bloomfield Farms and link the tulip products they supply.
-
-If the YAML uses something the engine does not support, the install fails with a list of issues.
-Paste them back to Claude to fix. Tips for a good ontology:
-
-- Give every class `use_when` / `not_for` annotations. They steer agents toward the right class.
-- Set a schema-level `annotations: {skill_description: "..."}` to replace the generated skill description.
-- Stay within the [supported LinkML subset](#supported-linkml-subset).
-
-## Project mode: work + domain in one memory
-
-A project combines two ontologies in one graph and one database:
-
-- a **work** ontology (default `workgraph`): projects, goals, initiatives, epics, tasks, documents,
-  signals, actors;
-- a **domain** ontology you choose, for example `architecture`: systems, components, data entities,
-  decisions, findings.
-
-It is defined by a small manifest that references the two ontologies and, optionally, a bridges file:
+A project has a work ontology and, optionally, a domain ontology and bridges, in one graph and one database. The
+installer writes the manifest; you can also write one by hand:
 
 ```yaml
 # payments.yaml
 name: payments-platform
-work: workgraph        # optional, default workgraph
-domain: architecture   # required
-bridges: workgraph-architecture   # optional: a bundled name or a file; see writing-ontologies.md
-domain_prefix: dom     # optional, default dom
-db: ./memory/payments.lbdb   # optional: keep the graph next to the project (default: the data dir)
+work: workgraph                   # optional, default workgraph; a bundled name or a file
+domain: architecture              # optional; without it the project is work-only
+bridges: workgraph-architecture   # optional, needs a domain; a bundled name or a file
+domain_prefix: dom                # optional, default dom
+db: ./memory/payments.lbdb        # optional, relative to this file (default: the data dir)
 ```
 
 ```sh
-mem --project payments.yaml describe           # one guide for both modules
+mem --project payments.yaml describe           # one guide for the whole project
 mem --project payments.yaml db-path            # database file and the identity it is stamped with
 memory-engine skill build-project payments.yaml
 ```
 
-- **Namespacing.** Domain names get the prefix, so there are no clashes: `Component` is
+- **Namespacing.** Domain names get the prefix, so they can't clash with work names: `Component` is stored as
   `dom_Component`. A bare name still works when it is unambiguous.
-- **Bridges.** A separate YAML file names the links: `from` a work class, `to` one or more domain
-  classes. Each bridge becomes one optional edge. Neither ontology names the other, so the work
-  ontology works on its own. The bundled `workgraph-architecture` set links work items to systems,
-  components, findings, data and decisions, and deliverables to components.
+- **Bridges.** A separate YAML file names each link: `from` one work class, `to` one or more domain classes. Each
+  becomes an optional edge. Neither ontology mentions the other, so both also work on their own.
 
-Full details, examples and limits: [docs/guides/project-mode.md](docs/guides/project-mode.md).
+Full details, examples and limits: [Project mode](docs/guides/project-mode.md).
 
-## Bundled ontologies
-
-`ontologies/` collects ready-to-use ontologies. Where possible they are aligned with open
-standards, so the data maps to existing tools. You can use each one by name, and each becomes a
-`<name>-memory` skill.
-
-| Name | Skill | What it models | Based on |
-|---|---|---|---|
-| `workgraph` | `workgraph-memory` | Program management: project, objectives / key results, initiatives → epics → tasks, documents, signals, actors | OKRs + agile work breakdown |
-| `architecture` | `architecture-memory` | Software architecture for healthchecks and improvement planning: systems, components, interactions, data, quality objectives, decisions, findings, improvements. It is the domain side of a project | Minimal, domain-agnostic model |
-| `family_tree` | `family-tree-memory` | Genealogy: trees, people, families, life events, nested historical places, sources with citation quality; claims stay `proposed` until a source confirms them | [GEDCOM 7](https://gedcom.io/specifications/FamilySearchGEDCOMv7.html) (INDI, FAM, EVEN, PLAC, SOUR, PEDI, QUAY) |
-
-To add one:
+### Add a bundled ontology
 
 1. Put `<name>_linkml.yaml` in `ontologies/`.
-2. Cite the standard it follows in `see_also` and in the description.
-3. Give every class `use_when` / `not_for` annotations.
-4. To link it to a work ontology, write a bridges file (see [writing ontologies](docs/guides/writing-ontologies.md#2-write-a-bridges-file)).
+2. Cite the standard it follows, if any, in `see_also` and in the description.
+3. Give every class `use_when` / `not_for` annotations. They steer agents toward the right class.
+4. Optionally set a schema-level `annotations: {skill_description: "..."}` to replace the generated skill description.
+5. To link it to a work ontology, write a [bridges file](docs/guides/writing-ontologies.md#2-write-a-bridges-file).
 
 `tests/integration/test_bundled_ontologies.py` picks the new ontology up automatically. It must
 load, build a skill and accept its own generated examples on Ladybug.
 
-## Where the data lives
+### Where the data lives
 
-- **One database file per ontology or project.** The default path is `<data dir>/<name>.lbdb`, for
-  example `workgraph.lbdb` or `payments-platform.lbdb`. Each skill is isolated, while all projects,
-  agents and sessions that use the same ontology or project share one graph.
-- **Project-local data.** A project's manifest can set `db`, so its graph lives next to the project
-  instead of in the data dir. See [keep a project's data in the project](docs/guides/project-mode.md#keep-a-projects-data-in-the-project).
-- **Identity.** Each file records which ontology or project it was created for. Opening it with a
-  different domain, a different `domain_prefix`, or a different kind of memory is refused with
-  `ontology_mismatch`, and nothing is written. See [docs/guides/database-identity.md](docs/guides/database-identity.md).
-- **Data dir** (it also holds the generated skills):
+- **Installed projects** keep their database in `<project>/.agents/memory/`, unless another file was chosen.
+- **Direct CLI use** without a `db` setting stores one file per ontology or project, `<data dir>/<name>.lbdb`:
 
   | OS | Data dir |
   |---|---|
@@ -310,6 +378,10 @@ load, build a skill and accept its own generated examples on Ladybug.
   | Linux | `$XDG_DATA_HOME/memory-engine/` (default `~/.local/share/memory-engine/`) |
   | Windows | `%LOCALAPPDATA%\memory-engine\` |
 
+- **Identity.** Each file records which ontology or project it was created for. Opening it with a different
+  domain, a different `domain_prefix`, or a different kind of memory is refused with `ontology_mismatch`, and
+  nothing is written. This includes adding a domain to a work-only project. See
+  [Database identity](docs/guides/database-identity.md).
 - **Server / container.** Set `MEMORY_DATA_DIR` to persistent storage, such as
   `/var/lib/memory-engine` on a mounted volume. Never use the container's ephemeral filesystem.
   To back up, copy the files while no process has them open.
@@ -318,26 +390,25 @@ load, build a skill and accept its own generated examples on Ladybug.
   enough for several agents on one machine. For many writers or several machines, use
   [Neo4j](#neo4j-backend).
 
-## Viewing the graph
+### Explorer details
 
 ```sh
-scripts/explore.sh family_tree          # → http://localhost:8000 (Ladybug Explorer)
-scripts/explore.sh workgraph --port 8001 --live
+scripts/explore.sh family_tree                    # by ontology name, from the data dir
+scripts/explore.sh workgraph --port 8001 --live   # another port, live file
 docker stop memory-explorer-family-tree
 ```
+
+`MEMORY_DB_PATH` overrides which file is opened, as shown in [See the graph](#see-the-graph).
 
 The published `ghcr.io/ladybugdb/explorer` image lags behind and cannot open files written by
 newer Ladybug versions ("different version… storage version"). So `explore.sh` builds Explorer
 from its MIT source, with `@ladybugdb/core` pinned to the exact `ladybug` version memory-engine
-uses (`mem db-path` reports it). The image is cached as `memory-engine/ladybug-explorer:<version>`.
-The first build takes a few minutes, and after you upgrade `ladybug` the next run builds a new image.
+uses (`mem db-path` reports it). The image is cached as `memory-engine/ladybug-explorer:<version>`,
+and after you upgrade `ladybug` the next run builds a new one.
 
-By default it serves a **snapshot**, copied to `<data dir>/explorer/<name>/` while no process has
-the database open, because the container cannot see Ladybug's file lock. Re-run it to refresh the
-snapshot after new writes. `--live` serves the real file read-only instead. Don't write with `mem`
-while it runs.
-
-## Ontology reference
+The snapshot is copied to an `explorer/<name>/` folder next to the database while no process has it open,
+because the container cannot see Ladybug's file lock. `--live` serves the real file read-only instead. Don't
+write with `mem` while it runs.
 
 ### How the ontology maps to the graph
 
@@ -370,14 +441,6 @@ Load-time checks also catch:
   never be created themselves;
 - bridges that name an unknown class, or reuse a slot their work class already has.
 
----
-
-## Advanced: direct CLI and programmatic use
-
-Agents use the CLI through each skill's `scripts/mem` wrapper. You rarely need to call it yourself.
-The sections below cover debugging, scripting and integration. Component-level documentation is in
-[docs/README.md](docs/README.md).
-
 ### Configuration
 
 | Variable | CLI option | Default |
@@ -397,6 +460,8 @@ one-off separate graph, for example per client or per experiment. `--ontology` a
 cannot be used together.
 
 ### Direct CLI
+
+Agents use the CLI through each skill's `scripts/mem` wrapper. Call it yourself for debugging and scripting.
 
 ```sh
 uv sync
