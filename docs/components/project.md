@@ -5,9 +5,11 @@ then uses unchanged. Standalone ontologies never go through this module.
 
 ## Entry points
 
-- `load_project(manifest_path)`: reads the manifest (`config.load_manifest`), loads both ontologies and
-  calls `merge_ontologies`. Used by the CLI and by `skill build-project`.
-- `merge_ontologies(name, work, domain, prefix="dom")`: the merge itself.
+- `load_project(manifest_path)`: reads the manifest (`config.load_manifest`), loads both ontologies and the
+  bridges file when the manifest names one, and calls `merge_ontologies`. Used by the CLI and by `skill build-project`.
+- `merge_ontologies(name, work, domain, prefix="dom", bridges=None)`: the merge itself.
+- `core/bridges.py`: `load_bridges(path)` reads and validates a bridges file (its shape only); the merge checks
+  the class names against the two ontologies.
 
 ## Steps
 
@@ -18,12 +20,14 @@ then uses unchanged. Standalone ontologies never go through this module.
    Property names are not renamed. The prefix must start with a letter and contain only letters and digits.
 3. **Check clashes.** Class and enum names must not clash across the two modules. After prefixing this
    only happens if the work side already uses a prefixed name.
-4. **Expand bridge roles** (`_expand_bridges`). For each work edge with a `target_role`, the domain
-   classes tagged with that role become its `any_of` targets. A role nobody tags leaves the edge without
-   targets, so it does not exist in the graph.
+4. **Add bridges** (`_add_bridge`, one call per bridge). The bridge's `from` class must be a concrete
+   work class and each `to` class a concrete domain class (checked against the unprefixed domain). The bridge
+   name must not already be a slot of the work class. The edge is added as an optional, multivalued slot with
+   `any_of` set to the prefixed domain classes. Bridges on the same class accumulate.
 5. **Combine.** Work classes, then domain classes. Enums are merged. Containment and root come from the
    work ontology. The merged `annotations["modules"]` records the work name, the domain name and the
-   prefix, which the identity stamp uses.
+   prefix, which the identity stamp uses. `annotations["bridges"]` lists every bridge (name, from, to, description)
+   for the skill.
 
 ## Naming rules in the merged graph
 
@@ -41,11 +45,13 @@ then uses unchanged. Standalone ontologies never go through this module.
 
 ## Tests
 
-`tests/unit/test_project.py` covers role expansion, dropped roles, optional bridges, unknown roles,
-prefixing of every reference kind, clash errors, identifier mismatch, bare-name lookup, the manifest
-path and the skill's self-contained copy.
+`tests/unit/test_project.py` covers bridge edges, unknown or abstract classes, slot reuse, the bridges file's
+shape, rejected role annotations, prefixing of every reference kind, clash errors, identifier mismatch,
+bare-name lookup, the manifest path and the skill's self-contained copy. `tests/integration/test_bundled_ontologies.py`
+checks the bundled bridge set through a real Ladybug write.
 
 ## Related
 
-- [Ontology parser](parser.md): the bridge vocabulary and the per-module checks.
+- [Ontology parser](parser.md): the per-module checks.
+- [Writing ontologies](../guides/writing-ontologies.md): the bridges file format.
 - [Project mode](../guides/project-mode.md): what users see.

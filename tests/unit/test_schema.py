@@ -26,7 +26,7 @@ def test_column_types(ontology):
 
 def test_rel_tables(ontology):
     rels = schema_for(ontology).rel_tables
-    assert set(rels) == {"PART_OF", "SERVES", "DEPENDS_ON", "ABOUT", "MEMBER_OF", "OWNED_BY"}
+    assert set(rels) == {"PART_OF", "SERVES", "DEPENDS_ON", "ABOUT", "MEMBER_OF", "OWNED_BY", "PRODUCES"}
     assert ("Goal", "Project") in rels["PART_OF"].pairs and ("Actor", "Actor") in rels["PART_OF"].pairs
     assert ("Project", "Goal") not in rels["PART_OF"].pairs
     assert rels["MEMBER_OF"].pairs == (("Actor", "Project"),)

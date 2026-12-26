@@ -1,16 +1,16 @@
 """Project mode: merge a work ontology and a domain ontology into one graph.
 
-The work ontology declares bridge edges against roles (`target_role: finding`). Domain classes
-declare the roles they play (`bridge_role: finding`). Merging expands each role edge into the
-domain classes tagged with that role. A role nobody tags yields no edge at all.
+Bridges come from their own file (core/bridges.py). Each bridge adds one optional edge to a work
+class that points at domain classes. Neither ontology names the other, so the work ontology is
+complete on its own.
 
 Namespacing: everything that comes from the domain ontology is prefixed (default `dom`):
 classes, enums and edge slots, so `Component` becomes `dom_Component`, `part_of` becomes
 `dom_part_of` (relationship `DOM_PART_OF`). Property (column) names stay unchanged: they live inside
 their own node table and cannot clash. The work ontology is never prefixed.
 
-Bridges are always optional, so cross-module links never make a class uncreatable. Cycle checks
-stay per module, and the merged containment slot is the work ontology's.
+Bridges are optional, so cross-module links never make a class uncreatable. Cycle checks stay per
+module, and the merged containment slot is the work ontology's.
 """
 
 from __future__ import annotations
@@ -19,20 +19,12 @@ import re
 from dataclasses import replace
 
 from ..config import load_manifest
+from .bridges import Bridge, BridgeSet, load_bridges
 from .errors import OntologyError
 from .parser import ClassDef, EdgeProperty, EnumDef, Ontology, PermissibleValue, Rule, Slot, load_ontology, split_list
 
 DEFAULT_DOMAIN_PREFIX = "dom"
 _PREFIX = re.compile(r"^[A-Za-z][A-Za-z0-9]*$")
-
-
-def role_targets(domain: Ontology) -> dict[str, list[str]]:
-    """Bridge role -> names of the domain classes that play it, in declaration order."""
-    targets: dict[str, list[str]] = {}
-    for cls in domain.classes.values():
-        for role in split_list(cls.annotations.get("bridge_role")):
-            targets.setdefault(role, []).append(cls.name)
-    return targets
 
 
 def prefix_ontology(domain: Ontology, prefix: str) -> Ontology:
@@ -114,34 +106,22 @@ def prefix_ontology(domain: Ontology, prefix: str) -> Ontology:
     )
 
 
-def _expand_bridges(work: Ontology, targets: dict[str, list[str]]) -> dict[str, ClassDef]:
-    classes: dict[str, ClassDef] = {}
-    for cls in work.classes.values():
-        slots = {}
-        for name, slot in cls.slots.items():
-            role = slot.annotations.get("target_role")
-            if not slot.is_edge or role is None:
-                slots[name] = slot
-                continue
-            found = targets.get(str(role))
-            if found:
-                # The domain classes replace the abstract role; `matches` uses is_subclass,
-                # so a domain subclass of a tagged class is still a valid target.
-                slots[name] = replace(slot, any_of=tuple(found))
-        classes[cls.name] = replace(cls, slots=slots)
-    return classes
-
-
 def merge_ontologies(
-    name: str, work: Ontology, domain: Ontology, prefix: str = DEFAULT_DOMAIN_PREFIX
+    name: str,
+    work: Ontology,
+    domain: Ontology,
+    prefix: str = DEFAULT_DOMAIN_PREFIX,
+    bridges: BridgeSet | None = None,
 ) -> Ontology:
-    """One ontology for a project. Both inputs must already be valid on their own."""
+    """One ontology for a project. Both inputs must already be valid on their own; the bridges are
+    checked against them here, because only the merge sees both."""
     if work.identifier != domain.identifier:
         raise OntologyError(
             f"work and domain ontologies use different identifier slots "
             f"(`{work.identifier}` vs `{domain.identifier}`); they must match"
         )
 
+    unprefixed = domain
     domain = prefix_ontology(domain, prefix)
 
     clashes = sorted(set(work.classes) & set(domain.classes))
@@ -151,7 +131,12 @@ def merge_ontologies(
     if enum_clashes:
         raise OntologyError("enum names clash between the work and domain ontologies: " + ", ".join(enum_clashes))
 
-    classes = _expand_bridges(work, role_targets(domain))
+    classes = dict(work.classes)
+    bridge_info = []
+    for bridge in bridges.bridges if bridges else ():
+        classes = _add_bridge(classes, unprefixed, bridge, prefix)
+        bridge_info.append({"name": bridge.name, "from": bridge.source, "to": [f"{prefix}_{t}" for t in bridge.targets],
+                            "description": bridge.description})
     classes.update(domain.classes)
 
     return Ontology(
@@ -164,16 +149,49 @@ def merge_ontologies(
         root=work.root,
         identifier=work.identifier,
         source=work.source,
-        annotations={"modules": {"work": work.name, "domain": domain.name, "domain_prefix": prefix}},
+        annotations={
+            "modules": {"work": work.name, "domain": domain.name, "domain_prefix": prefix},
+            "bridges": bridge_info,
+        },
     )
 
 
+def _add_bridge(classes: dict[str, ClassDef], domain: Ontology, bridge: Bridge, prefix: str) -> dict[str, ClassDef]:
+    """Add one bridge edge to its work class, checking both ends. Returns the new class map."""
+    source = classes.get(bridge.source)  # the current map: earlier bridges on this class are kept
+    if source is None:
+        raise OntologyError(f"bridge `{bridge.name}`: work ontology has no class `{bridge.source}`")
+    if source.abstract:
+        raise OntologyError(f"bridge `{bridge.name}`: `{bridge.source}` is abstract; bridge from a concrete class")
+    for target in bridge.targets:
+        found = domain.classes.get(target)
+        if found is None:
+            raise OntologyError(f"bridge `{bridge.name}`: domain ontology has no class `{target}`")
+        if found.abstract:
+            raise OntologyError(f"bridge `{bridge.name}`: domain class `{target}` is abstract")
+    if bridge.name in source.slots:
+        raise OntologyError(
+            f"bridge `{bridge.name}`: `{bridge.source}` already has a slot named `{bridge.name}`"
+        )
+    description = bridge.description or f"Bridge from {bridge.source} to {', '.join(bridge.targets)}."
+    slot = Slot(
+        name=bridge.name,
+        description=description,
+        any_of=tuple(f"{prefix}_{t}" for t in bridge.targets),
+        multivalued=True,
+        is_edge=True,
+        annotations={"edge": True, "bridge": True},
+    )
+    return {**classes, source.name: replace(source, slots={**source.slots, bridge.name: slot})}
+
+
 def load_project(manifest_path) -> Ontology:
-    """Read a project manifest, load its work and domain ontologies, and merge them."""
+    """Read a project manifest, load its work and domain ontologies and bridges, and merge them."""
     manifest = load_manifest(manifest_path)
     return merge_ontologies(
         manifest.name,
         load_ontology(manifest.work),
         load_ontology(manifest.domain),
         prefix=manifest.domain_prefix,
+        bridges=load_bridges(manifest.bridges) if manifest.bridges else None,
     )

@@ -19,21 +19,19 @@ never means something different here than it does in LinkML.
 | Type | Holds |
 |---|---|
 | `Ontology` | name, classes, enums, containment slot, root class, identifier, annotations |
-| `ClassDef` | slots (induced through `is_a`), rules, discriminator, `properties`, `edges`, `bridges` |
+| `ClassDef` | slots (induced through `is_a`), rules, discriminator, `properties`, `edges` |
 | `Slot` | range or `any_of`, required, multivalued, edge flag, edge properties, annotations |
 | `EnumDef` / `PermissibleValue` | allowed values and their annotations |
 | `Rule` | when-conditions on a discriminator value and the required slots |
 
 An **edge** is a slot annotated `edge: true`. Its relationship type is the slot name in upper case.
 
-## Bridge roles
+## Bridges are not in the parser
 
-- `BRIDGE_ROLES = (system, component, finding, decision, data)` is the closed vocabulary.
-- A domain class declares `bridge_role` as an annotation (comma-separated).
-- A work edge declares `target_role` and must be optional. It has no class range; merging gives it
-  one (see [project merge](project.md)).
-- `ClassDef.edges` leaves out an edge that has no targets. `ClassDef.bridges` lists every bridge,
-  resolved or not.
+Ontology files never mention another ontology. Links between a work and a domain ontology are declared in a
+bridges file (`core/bridges.py`), and the merge adds them as edges. A parsed ontology therefore has no bridge
+slots. Ontologies still using `target_role` or `bridge_role` are rejected with a message that points to the
+bridges file.
 
 ## Load-time checks
 
@@ -46,7 +44,7 @@ Checked for every ontology:
 - `requires` names real edges;
 - **circular requirements**: classes whose required edges can only be satisfied by classes that can
   never be created. Found by a fixpoint over (class, discriminator value) states.
-- bridge roles and `target_role` values are in the vocabulary, and bridges are optional.
+- `target_role` and `bridge_role` are rejected: they belong in a bridges file.
 
 ## Lookup
 
@@ -57,4 +55,4 @@ is the only match. An exact match always wins.
 ## Related
 
 - [Schema](schema.md): how the model becomes tables.
-- [Project merge](project.md): where bridge roles are expanded.
+- [Project merge](project.md): where bridges become edges.

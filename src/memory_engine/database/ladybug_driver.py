@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import threading
 import time
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -401,23 +401,58 @@ class LadybugDriver:
         if columns is None:
             raise DatabaseError(f"The database has no `{label}` table. Run `mem init`.")
         self._check_columns(label, columns, [*props, *create_props])
-        now = _now()
         with self._transaction():
-            current = self._label_of(node_id)
-            if current is not None and current != label:
-                raise ValidationError(f"`{node_id}` is a {current}, not a {label}")
-            params: dict[str, Any] = {"id": node_id, "now": now}
-            on_create = self._set_clause("n", create_props, "c", params) + ["n.created_at = $now"]
-            sets = self._set_clause("n", props, "p", params) + ["n.updated_at = $now"]
-            self._rows(
-                f"MERGE (n:{ident(label)} {{{self._id}: $id}}) "
-                f"ON CREATE SET {', '.join(on_create)} SET {', '.join(sets)}",
-                params,
-            )
-            for rel, targets in replace_edges.items():
-                self._drop_other_edges(node_id, label, rel, [dst for dst, _ in targets])
-                for dst, edge_props in targets:
-                    self._merge_edge(node_id, label, rel, dst, edge_props, now)
+            self._write_locked(node_id, label, props, create_props, replace_edges)
+
+    def compare_and_set(
+        self,
+        node_id: str,
+        label: str,
+        check: Callable[[Node], str | None],
+        props: Mapping[str, Any],
+        replace_edges: Mapping[str, EdgeTargets],
+    ) -> str | None:
+        """Read the node, run `check` and write only if it returns None, all in one transaction.
+        Returns the refusal reason from `check` (or `not_found`) and writes nothing when refused."""
+        columns = self._columns.get(label)
+        if columns is None:
+            raise DatabaseError(f"The database has no `{label}` table. Run `mem init`.")
+        self._check_columns(label, columns, list(props))
+        with self._transaction():
+            node = self.get_nodes([node_id]).get(node_id)
+            if node is None:
+                return "not_found"
+            reason = check(node)
+            if reason is not None:
+                return reason
+            self._write_locked(node_id, label, props, {}, replace_edges)
+        return None
+
+    def _write_locked(
+        self,
+        node_id: str,
+        label: str,
+        props: Mapping[str, Any],
+        create_props: Mapping[str, Any],
+        replace_edges: Mapping[str, EdgeTargets],
+    ) -> None:
+        """Body of write_node. Caller holds the transaction."""
+        now = _now()
+        current = self._label_of(node_id)
+        if current is not None and current != label:
+            raise ValidationError(f"`{node_id}` is a {current}, not a {label}")
+        params: dict[str, Any] = {"id": node_id, "now": now}
+        on_create = self._set_clause("n", create_props, "c", params) + ["n.created_at = $now"]
+        sets = self._set_clause("n", props, "p", params) + ["n.updated_at = $now"]
+        self._rows(
+            f"MERGE (n:{ident(label)} {{{self._id}: $id}}) "
+            f"ON CREATE SET {', '.join(on_create)} SET {', '.join(sets)}",
+            params,
+        )
+        for rel, targets in replace_edges.items():
+            self._drop_other_edges(node_id, label, rel, [dst for dst, _ in targets])
+            for dst, edge_props in targets:
+                self._merge_edge(node_id, label, rel, dst, edge_props, now)
 
     def add_edge(self, src: str, rel: str, dst: str, props: Mapping[str, Any], single: bool) -> None:
         with self._transaction():

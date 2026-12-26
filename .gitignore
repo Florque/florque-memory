@@ -7,3 +7,8 @@ build/
 *.egg-info/
 .env
 .DS_Store
+
+# project-local memory: database files and the machine-specific skill link
+*.lbdb
+*.lbdb.wal
+.claude/skills/

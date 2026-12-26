@@ -189,18 +189,6 @@ def _project_section(ontology: Ontology) -> list[str]:
     work = [c.name for c in concrete if not c.name.startswith(lead)]
     domain = [c.name for c in concrete if c.name.startswith(lead)]
 
-    bridges: dict[str, dict] = {}
-    for cls in ontology.classes.values():
-        if cls.name.startswith(lead):
-            continue
-        for slot in cls.bridges:
-            entry = bridges.setdefault(slot.name, {"from": [], "to": [], "role": slot.annotations.get("target_role")})
-            if cls.name not in entry["from"]:
-                entry["from"].append(cls.name)
-            for target in slot.ranges:
-                if target not in entry["to"]:
-                    entry["to"].append(target)
-
     lines = [
         "## Work and domain",
         "",
@@ -212,19 +200,16 @@ def _project_section(ontology: Ontology) -> list[str]:
         "A bare domain name such as `Component` also works when it is unambiguous.",
         "",
     ]
-    if bridges:
+    links = ontology.annotations.get("bridges") or []
+    if links:
         lines += [
-            "Bridges link the two. They are optional, and each one only points at the domain classes that",
-            "play its role. Use them to say which work touches which domain item:",
+            "Bridges link the two. They are optional: each one is an edge from a work item to domain items.",
+            "Their full definitions are in `references/bridges.yaml`.",
             "",
         ]
-        for slot_name, entry in sorted(bridges.items()):
-            sources = ", ".join(f"`{c}`" for c in entry["from"])
-            if entry["to"]:
-                targets = ", ".join(f"`{t}`" for t in entry["to"])
-                lines.append(f"- `{slot_name}` from {sources} to {targets} (role `{entry['role']}`)")
-            else:
-                lines.append(f"- `{slot_name}` from {sources}: no domain class plays role `{entry['role']}` yet")
+        for link in links:
+            targets = ", ".join(f"`{t}`" for t in link["to"])
+            lines.append(f"- `{link['name']}` from `{link['from']}` to {targets}: {link['description']}")
         lines.append("")
     else:
         lines += ["No bridges are defined for this project.", ""]
@@ -455,8 +440,8 @@ def build_skill(ontology_path: str | Path, out_dir: str | Path, engine_home: Pat
 
 
 def build_project_skill(manifest_path: str | Path, out_dir: str | Path, engine_home: Path | None = None) -> Path:
-    """Write a project skill: the manifest and both ontologies copied into references/, so the skill
-    stays self-contained, and a wrapper that pins MEMORY_PROJECT to them."""
+    """Write a project skill: the manifest, both ontologies and the bridges copied into references/, so
+    the skill stays self-contained, and a wrapper that pins MEMORY_PROJECT to them."""
     from ..config import load_manifest
     from .project import load_project
 
@@ -470,6 +455,10 @@ def build_project_skill(manifest_path: str | Path, out_dir: str | Path, engine_h
         "domain": "domain.yaml",
         "domain_prefix": manifest.domain_prefix,
     }
+    copies = [(manifest.work, "references/work.yaml"), (manifest.domain, "references/domain.yaml")]
+    if manifest.bridges is not None:
+        copied["bridges"] = "bridges.yaml"
+        copies.append((manifest.bridges, "references/bridges.yaml"))
     if manifest.db is not None:
         copied["db"] = manifest.db
     project_yaml = yaml.safe_dump(copied, sort_keys=False)
@@ -481,13 +470,14 @@ def build_project_skill(manifest_path: str | Path, out_dir: str | Path, engine_h
             "references/ontology.md": render_markdown(ontology),
             "references/project.yaml": project_yaml,
         },
-        copies=[(manifest.work, "references/work.yaml"), (manifest.domain, "references/domain.yaml")],
+        copies=copies,
         marker={
             "ontology": ontology.name,
             "project": True,
             "source": str(manifest.source),
             "work": str(manifest.work),
             "domain": str(manifest.domain),
+            "bridges": str(manifest.bridges) if manifest.bridges else None,
             "db": manifest.db,
         },
         engine_home=engine_home,

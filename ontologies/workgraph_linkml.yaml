@@ -73,6 +73,22 @@ enums:
       reference:
         description: "Background material that does not prescribe anything."
 
+  DeliveryKind:
+    description: What was delivered.
+    permissible_values:
+      commit:
+        description: "A single commit or change set."
+      pull_request:
+        description: "A reviewed set of changes, merged or open."
+      release:
+        description: "A tagged or published version."
+      build:
+        description: "A built artifact: image, package, binary."
+      document:
+        description: "A produced document version: spec, report, design."
+      other:
+        description: "Anything else that proves the work was delivered."
+
   SignalKind:
     permissible_values:
       metric:
@@ -183,32 +199,11 @@ slots:
     description: Accountability. "This Actor answers for it." One owner per node.
     annotations: {edge: true}
 
-  # ---- bridges to a domain ontology (optional; resolved when a project is merged).
-  # The domain classes that play each role are tagged with `bridge_role` in the domain ontology.
-  scope:
+  produces:
+    range: DeliveryItem
     multivalued: true
-    description: "Bridge. This initiative covers that system."
-    annotations: {edge: true, target_role: system}
-  targets:
-    multivalued: true
-    description: "Bridge. This work changes that component."
-    annotations: {edge: true, target_role: component}
-  addresses:
-    multivalued: true
-    description: "Bridge. This work resolves that finding."
-    annotations: {edge: true, target_role: finding}
-  changes:
-    multivalued: true
-    description: "Bridge. This work changes that data entity or document."
-    annotations: {edge: true, target_role: data}
-  implements:
-    multivalued: true
-    description: "Bridge. This work carries out that decision."
-    annotations: {edge: true, target_role: decision}
-  measures:
-    multivalued: true
-    description: "Bridge. This observation measures that component or system."
-    annotations: {edge: true, target_role: component}
+    description: "The result of this work, as a commit, pull request, release or document version. Add it when work is delivered."
+    annotations: {edge: true}
 
 # ---------------------------------------------------------------- CLASSES
 classes:
@@ -262,7 +257,7 @@ classes:
         Creating or updating planned work. Start with an initiative that serves a goal;
         add epics only when an initiative needs structure. Default to kind=task.
       not_for: Outcomes or targets (Goal), written requirements (Document).
-    slots: [acceptance_criteria, due, part_of, serves, depends_on, scope, targets, addresses, changes, implements]
+    slots: [acceptance_criteria, due, part_of, serves, depends_on, produces]
     slot_usage:
       part_of:
         any_of: [{range: WorkItem}, {range: Project}]
@@ -306,7 +301,7 @@ classes:
         Capturing something observed rather than planned. Metrics track key results
         (link with about); record the number in value and the origin in source.
       not_for: Plans, requirements, or targets (use Goal).
-    slots: [observed_at, value, source, part_of, about, measures]
+    slots: [observed_at, value, source, part_of, about]
     slot_usage:
       part_of:
         range: Project
@@ -315,6 +310,23 @@ classes:
         any_of: [{range: Goal}, {range: WorkItem}, {range: Project}]
     attributes:
       kind: {range: SignalKind, required: true}
+
+  DeliveryItem:
+    is_a: Node
+    description: "WHAT: The result of work that can be inspected: a commit, pull request, release, build or document version. BRANCH: execution (what was delivered)."
+    annotations:
+      branch: execution
+      use_when: >-
+        A task or initiative produced something concrete. Link it from the work with produces,
+        put the link in uri and what changed in the summary.
+      not_for: Planned work (WorkItem), or descriptions of what the system is (domain classes).
+    slots: [uri, part_of]
+    slot_usage:
+      part_of:
+        range: Project
+        required: true
+    attributes:
+      kind: {range: DeliveryKind, required: true}
 
   Actor:
     is_a: Node

@@ -1,0 +1,7 @@
+# Project memory for this repo: workgraph (plans and work) + architecture (systems and findings).
+# Install with: scripts/install-skill.sh --project projects/florque/project.yaml .claude/skills
+name: florque
+work: workgraph
+domain: architecture
+bridges: workgraph-architecture   # bundled: ontologies/bridges/workgraph-architecture.yaml
+db: ./memory/florque.lbdb   # relative to this folder; git-ignored

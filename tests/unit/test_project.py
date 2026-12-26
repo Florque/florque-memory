@@ -1,5 +1,6 @@
 import pytest
 
+from memory_engine.core.bridges import Bridge, BridgeSet, parse_bridges
 from memory_engine.core.errors import OntologyError
 from memory_engine.core.parser import parse_ontology
 from memory_engine.core.project import merge_ontologies
@@ -19,19 +20,13 @@ def _work():
         "classes": {
             "Epic": {"slots": ["id", "name", "part_of"]},
             "Finding": {"slots": ["id", "name"]},
-            "Task": {"slots": ["id", "name", "part_of"], "attributes": {
-                "addresses": {"annotations": {"edge": True, "target_role": "finding"}, "multivalued": True},
-                "touches": {"annotations": {"edge": True, "target_role": "component"}, "multivalued": True},
-            }},
+            "Task": {"slots": ["id", "name", "part_of"]},
         },
     })
 
 
 def _domain(**extra):
-    classes = {
-        "Component": {"slots": ["id", "name"], "annotations": {"bridge_role": "component"}},
-        "Bug": {"slots": ["id", "name"], "annotations": {"bridge_role": "finding, component"}},
-    }
+    classes = {"Component": {"slots": ["id", "name"]}, "Bug": {"slots": ["id", "name"]}}
     classes.update(extra)
     return parse_ontology({
         "name": "domain",
@@ -42,40 +37,92 @@ def _domain(**extra):
     })
 
 
-def test_role_edges_expand_to_every_tagged_class():
+def _bridges(*items, name="links"):
+    return BridgeSet(name=name, bridges=tuple(items))
+
+
+TASK_TO_BUG = Bridge("addresses", "Task", ("Bug",), "This work resolves that bug.")
+TASK_TO_COMPONENTS = Bridge("touches", "Task", ("Component", "Bug"))
+
+
+def test_bridge_adds_an_optional_multivalued_edge_to_the_work_class():
+    merged = merge_ontologies("proj", _work(), _domain(), bridges=_bridges(TASK_TO_BUG, TASK_TO_COMPONENTS))
+    addresses = merged.classes["Task"].slots["addresses"]
+    assert addresses.is_edge and addresses.multivalued and not addresses.required
+    assert addresses.any_of == ("dom_Bug",)
+    assert merged.classes["Task"].slots["touches"].any_of == ("dom_Component", "dom_Bug")
+    assert merged.annotations["bridges"][0] == {
+        "name": "addresses", "from": "Task", "to": ["dom_Bug"], "description": "This work resolves that bug.",
+    }
+
+
+def test_work_ontology_is_unchanged_without_bridges():
     merged = merge_ontologies("proj", _work(), _domain())
-    task = merged.classes["Task"]
-    assert task.slots["addresses"].any_of == ("dom_Bug",)
-    assert task.slots["touches"].any_of == ("dom_Component", "dom_Bug")
+    assert "addresses" not in merged.classes["Task"].slots
+    assert merged.annotations["bridges"] == []
+    assert "ADDRESSES" not in schema_for(merged).rel_tables
 
 
-def test_role_without_tagged_class_yields_no_relationship():
-    work = parse_ontology({
-        "name": "work", "id": "https://x/w", "default_range": "string",
-        "slots": {"id": {"identifier": True}, "name": {}},
-        "classes": {"Task": {"slots": ["id", "name"], "attributes": {
-            "decides": {"annotations": {"edge": True, "target_role": "decision"}}}}},
-    })
-    merged = merge_ontologies("proj", work, _domain())
-    assert "decides" not in merged.classes["Task"].slots
-
+def test_bridge_is_stored_in_the_relationship_table_of_its_name():
+    merged = merge_ontologies("proj", _work(), _domain(), bridges=_bridges(TASK_TO_BUG, TASK_TO_COMPONENTS))
     schema = schema_for(merged)
-    assert "DECIDES" not in schema.rel_tables
+    assert ("Task", "dom_Bug") in schema.rel_tables["ADDRESSES"].pairs
+    assert ("Task", "dom_Component") in schema.rel_tables["TOUCHES"].pairs
 
 
-def test_bridges_are_optional():
-    with pytest.raises(OntologyError, match="must be optional"):
+def test_bridge_from_unknown_work_class_is_rejected():
+    bad = Bridge("addresses", "Ticket", ("Bug",))
+    with pytest.raises(OntologyError, match="work ontology has no class `Ticket`"):
+        merge_ontologies("proj", _work(), _domain(), bridges=_bridges(bad))
+
+
+def test_bridge_to_unknown_domain_class_is_rejected():
+    bad = Bridge("addresses", "Task", ("Server",))
+    with pytest.raises(OntologyError, match="domain ontology has no class `Server`"):
+        merge_ontologies("proj", _work(), _domain(), bridges=_bridges(bad))
+
+
+def test_bridge_to_abstract_domain_class_is_rejected():
+    domain = _domain(Base={"abstract": True, "slots": ["id", "name"]})
+    with pytest.raises(OntologyError, match="`Base` is abstract"):
+        merge_ontologies("proj", _work(), domain, bridges=_bridges(Bridge("addresses", "Task", ("Base",))))
+
+
+def test_bridge_cannot_reuse_a_slot_of_the_work_class():
+    with pytest.raises(OntologyError, match="already has a slot named `part_of`"):
+        merge_ontologies("proj", _work(), _domain(), bridges=_bridges(Bridge("part_of", "Task", ("Bug",))))
+
+
+def test_role_annotations_are_no_longer_accepted():
+    with pytest.raises(OntologyError, match="target_role.*no longer supported"):
         parse_ontology({
             "name": "work", "id": "https://x/w", "default_range": "string",
             "slots": {"id": {"identifier": True}, "name": {}},
             "classes": {"Task": {"slots": ["id", "name"], "attributes": {
-                "addresses": {"annotations": {"edge": True, "target_role": "finding"}, "required": True}}}},
+                "addresses": {"annotations": {"edge": True, "target_role": "finding"}}}}},
         })
+    with pytest.raises(OntologyError, match="bridge_role.*no longer supported"):
+        _domain(Bad={"slots": ["id", "name"], "annotations": {"bridge_role": "component"}})
 
 
-def test_unknown_role_is_rejected_on_both_sides():
-    with pytest.raises(OntologyError, match="unknown bridge_role"):
-        _domain(Bad={"slots": ["id", "name"], "annotations": {"bridge_role": "server"}})
+def test_bridges_file_shape_is_validated():
+    ok = parse_bridges({"bridges": [{"name": "touches", "from": "Task", "to": "Component"}]},
+                       name="b", where="b.yaml")
+    assert ok.name == "b" and ok.bridges[0].targets == ("Component",)
+    cases = [
+        ({"bridges": [{"name": "Touches", "from": "Task", "to": ["X"]}]}, "lower_snake_case"),
+        ({"bridges": [{"name": "t", "to": ["X"]}]}, "needs `from`"),
+        ({"bridges": [{"name": "t", "from": "Task", "to": []}]}, "needs `to`"),
+        ({"bridges": [{"name": "t", "from": "Task", "to": ["X", "X"]}]}, "lists a domain class twice"),
+        ({"bridges": [{"name": "t", "from": "Task", "to": ["X"], "rel": "y"}]}, "unknown keys: rel"),
+        ({"bridges": [{"name": "t", "from": "A", "to": ["X"]}, {"name": "t", "from": "A", "to": ["Y"]}]},
+         "repeats the edge"),
+        ({"name": "x"}, "needs a `bridges` list"),
+        ({"bridges": [], "target": 1}, "unknown keys: target"),
+    ]
+    for data, message in cases:
+        with pytest.raises(OntologyError, match=message):
+            parse_bridges(data, name="b", where="b.yaml")
 
 
 def test_domain_names_are_prefixed_so_common_names_do_not_clash():
@@ -116,10 +163,9 @@ def test_domain_edges_enums_and_references_follow_the_prefix():
             "state": {"range": "Status", "required": True},
             "part_of": {"range": "Component", "annotations": {"edge": True}},
         },
-        "classes": {"Component": {"slots": ["id", "name", "state", "part_of"],
-                                  "annotations": {"bridge_role": "component"}}},
+        "classes": {"Component": {"slots": ["id", "name", "state", "part_of"]}},
     })
-    merged = merge_ontologies("proj", _work(), domain)
+    merged = merge_ontologies("proj", _work(), domain, bridges=_bridges(Bridge("touches", "Task", ("Component",))))
 
     component = merged.classes["dom_Component"]
     assert component.slots["dom_part_of"].range == "dom_Component"
@@ -134,20 +180,13 @@ def test_merged_identifier_must_match():
     other = parse_ontology({
         "name": "domain", "id": "https://x/d", "default_range": "string",
         "slots": {"key": {"identifier": True}},
-        "classes": {"Component": {"slots": ["key"], "annotations": {"bridge_role": "component"}}},
+        "classes": {"Component": {"slots": ["key"]}},
     })
     with pytest.raises(OntologyError, match="identifier"):
         merge_ontologies("proj", _work(), other)
 
 
-def test_merged_schema_shares_same_named_relationship_tables():
-    merged = merge_ontologies("proj", _work(), _domain())
-    schema = schema_for(merged)
-    assert ("Task", "dom_Bug") in schema.rel_tables["ADDRESSES"].pairs
-    assert ("Task", "dom_Component") in schema.rel_tables["TOUCHES"].pairs
-
-
-def test_load_project_reads_manifest_and_merges(tmp_path):
+def test_load_project_reads_manifest_bridges_and_merges(tmp_path):
     from memory_engine.core.project import load_project
 
     (tmp_path / "work.yaml").write_text(
@@ -157,21 +196,40 @@ def test_load_project_reads_manifest_and_merges(tmp_path):
     (tmp_path / "domain.yaml").write_text(
         "id: https://x/d\nname: domain\ndefault_range: string\n"
         "slots:\n  id: {identifier: true}\n  name: {}\n"
-        "classes:\n  Component: {slots: [id, name], annotations: {bridge_role: component}}\n",
-        encoding="utf-8")
+        "classes:\n  Component: {slots: [id, name]}\n", encoding="utf-8")
+    (tmp_path / "links.yaml").write_text(
+        "name: payments-links\nbridges:\n  - {name: targets, from: Task, to: [Component]}\n", encoding="utf-8")
     manifest = tmp_path / "payments.yaml"
     manifest.write_text(
-        "name: payments\nwork: work.yaml\ndomain: domain.yaml\ndomain_prefix: area\n", encoding="utf-8")
+        "name: payments\nwork: work.yaml\ndomain: domain.yaml\ndomain_prefix: area\nbridges: links.yaml\n",
+        encoding="utf-8")
 
     ontology = load_project(manifest)
     assert ontology.name == "payments"
     assert {"Task", "area_Component"} <= set(ontology.classes)
+    assert ontology.classes["Task"].slots["targets"].any_of == ("area_Component",)
     assert ontology.annotations["modules"]["domain_prefix"] == "area"
 
 
-def test_settings_project_mode_excludes_ontology(tmp_path, monkeypatch):
-    import pytest
+def test_bundled_bridges_resolve_by_name(tmp_path):
+    from memory_engine.config import bundled_bridges, load_manifest
 
+    assert "workgraph-architecture" in bundled_bridges()
+    manifest = tmp_path / "p.yaml"
+    manifest.write_text("name: p\ndomain: architecture\nbridges: workgraph-architecture\n", encoding="utf-8")
+    assert load_manifest(manifest).bridges == bundled_bridges()["workgraph-architecture"]
+
+
+def test_unknown_bridges_name_is_rejected(tmp_path):
+    from memory_engine.config import load_manifest
+
+    manifest = tmp_path / "p.yaml"
+    manifest.write_text("name: p\ndomain: architecture\nbridges: nope\n", encoding="utf-8")
+    with pytest.raises(OntologyError, match="bundled bridge set"):
+        load_manifest(manifest)
+
+
+def test_settings_project_mode_excludes_ontology(tmp_path, monkeypatch):
     from memory_engine.config import Settings
 
     manifest = tmp_path / "p.yaml"
@@ -215,45 +273,59 @@ def test_project_skill_is_self_contained(tmp_path):
     (tmp_path / "domain.yaml").write_text(
         "id: https://x/d\nname: domain\ndefault_range: string\n"
         "slots:\n  id: {identifier: true}\n  name: {}\n"
-        "classes:\n  Component: {slots: [id, name], annotations: {bridge_role: component}}\n",
+        "classes:\n  Component: {slots: [id, name]}\n", encoding="utf-8")
+    (tmp_path / "links.yaml").write_text(
+        "bridges:\n  - {name: targets, from: Task, to: [Component], description: This work changes that component.}\n",
         encoding="utf-8")
     manifest = tmp_path / "payments.yaml"
-    manifest.write_text("name: payments\nwork: work.yaml\ndomain: domain.yaml\n", encoding="utf-8")
+    manifest.write_text("name: payments\nwork: work.yaml\ndomain: domain.yaml\nbridges: links.yaml\n", encoding="utf-8")
 
     out = build_project_skill(manifest, tmp_path / "skills" / "payments-memory")
     assert (out / "references" / "work.yaml").is_file()
     assert (out / "references" / "domain.yaml").is_file()
+    assert (out / "references" / "bridges.yaml").is_file()
     assert "MEMORY_PROJECT" in (out / "scripts" / "mem").read_text()
     assert "MEMORY_ONTOLOGY" not in (out / "scripts" / "mem").read_text().replace("unset MEMORY_ONTOLOGY", "")
-    assert "## Work and domain" in (out / "SKILL.md").read_text()
+    text = (out / "SKILL.md").read_text()
+    assert "## Work and domain" in text
+    assert "`targets` from `Task` to `dom_Component`: This work changes that component." in text
+    assert "references/bridges.yaml" in text
 
     # the copied manifest is self-contained: it loads on its own, from the skill directory
     copied = load_project(out / "references" / "project.yaml")
     assert {"Task", "dom_Component"} <= set(copied.classes)
+    assert copied.classes["Task"].slots["targets"].any_of == ("dom_Component",)
 
 
-def test_standalone_ontology_hides_unresolved_bridges(tmp_path):
+def test_project_without_bridges_says_so(tmp_path):
+    from memory_engine.core.skill import build_project_skill
+
+    (tmp_path / "work.yaml").write_text(
+        "id: https://x/w\nname: work\ndefault_range: string\n"
+        "slots:\n  id: {identifier: true}\n  name: {}\n"
+        "classes:\n  Task: {slots: [id, name]}\n", encoding="utf-8")
+    (tmp_path / "domain.yaml").write_text(
+        "id: https://x/d\nname: domain\ndefault_range: string\n"
+        "slots:\n  id: {identifier: true}\n  name: {}\n"
+        "classes:\n  Component: {slots: [id, name]}\n", encoding="utf-8")
+    manifest = tmp_path / "payments.yaml"
+    manifest.write_text("name: payments\nwork: work.yaml\ndomain: domain.yaml\n", encoding="utf-8")
+    out = build_project_skill(manifest, tmp_path / "skills" / "payments-memory")
+    assert not (out / "references" / "bridges.yaml").exists()
+    assert "No bridges are defined for this project." in (out / "SKILL.md").read_text()
+
+
+def test_standalone_ontology_has_no_project_section(tmp_path):
     from memory_engine.core.skill import build_skill
-
-    ontology = parse_ontology({
-        "name": "work", "id": "https://x/w", "default_range": "string",
-        "slots": {"id": {"identifier": True}, "name": {}},
-        "classes": {"Task": {"slots": ["id", "name"], "attributes": {
-            "addresses": {"annotations": {"edge": True, "target_role": "finding"}, "multivalued": True}}}},
-    })
-    assert "addresses" not in {s.name for s in ontology.classes["Task"].edges}
-    assert "addresses" in {s.name for s in ontology.classes["Task"].bridges}
 
     src = tmp_path / "work.yaml"
     src.write_text(
         "id: https://x/w\nname: work\ndefault_range: string\n"
         "slots:\n  id: {identifier: true}\n  name: {}\n"
-        "classes:\n  Task:\n    slots: [id, name]\n    attributes:\n"
-        "      addresses: {annotations: {edge: true, target_role: finding}, multivalued: true}\n",
+        "classes:\n  Task:\n    slots: [id, name]\n",
         encoding="utf-8")
     out = build_skill(src, tmp_path / "skills" / "work-memory")
     assert "## Work and domain" not in (out / "SKILL.md").read_text()
-    assert "addresses" not in (out / "SKILL.md").read_text()
 
 
 def _manifest_with_db(tmp_path, db_line, name="payments.yaml"):
@@ -264,7 +336,7 @@ def _manifest_with_db(tmp_path, db_line, name="payments.yaml"):
     (tmp_path / "domain.yaml").write_text(
         "id: https://x/d\nname: domain\ndefault_range: string\n"
         "slots:\n  id: {identifier: true}\n  name: {}\n"
-        "classes:\n  Component: {slots: [id, name], annotations: {bridge_role: component}}\n",
+        "classes:\n  Component: {slots: [id, name], }\n",
         encoding="utf-8")
     manifest = tmp_path / "project" / name
     manifest.parent.mkdir(exist_ok=True)

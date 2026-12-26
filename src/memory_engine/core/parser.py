@@ -62,9 +62,6 @@ _CLASS_KEYS = {
 _ENUM_KEYS = {"description", "title", "permissible_values", "annotations", "comments"}
 _VALUE_KEYS = {"description", "title", "annotations", "meaning", "comments"}
 _RULE_KEYS = {"description", "preconditions", "postconditions"}
-# Closed vocabulary connecting a work ontology to a domain ontology (see core/project.py).
-# Domain classes declare roles with `bridge_role`; work edges declare `target_role`.
-BRIDGE_ROLES = ("system", "component", "finding", "decision", "data")
 _EDGE_PROP = re.compile(r"^\s*(\w+)\s*:\s*(\w+)\s*(\(required\))?\s*$")
 
 
@@ -150,13 +147,7 @@ class ClassDef:
         return [s for s in self.slots.values() if not s.is_edge]
 
     @property
-    def bridges(self) -> list[Slot]:
-        """Bridge edges declared with a target_role, whether or not a project has resolved them."""
-        return [s for s in self.slots.values() if s.is_edge and "target_role" in s.annotations]
-
-    @property
     def edges(self) -> list[Slot]:
-        # A bridge edge with no resolved targets (no project merged in) does not exist yet.
         return [s for s in self.slots.values() if s.is_edge and s.ranges]
 
 
@@ -582,14 +573,11 @@ def _validate(ont: Ontology) -> str:
                         f"{where} slot `{slot.name}` ranges over class `{rng}` "
                         "but is not annotated `edge: true`"
                     )
-            if slot.is_edge and "target_role" in slot.annotations:
-                role = str(slot.annotations["target_role"])
-                if role not in BRIDGE_ROLES:
-                    errors.append(f"{where} edge `{slot.name}` has unknown target_role `{role}`")
-                if slot.required:
-                    errors.append(f"{where} edge `{slot.name}` is a bridge and must be optional")
-                if slot.ranges:
-                    errors.append(f"{where} edge `{slot.name}` cannot have both a range and a target_role")
+            if "target_role" in slot.annotations:
+                errors.append(
+                    f"{where} slot `{slot.name}` uses `target_role`, which is no longer supported; "
+                    "declare the link in a bridges file instead (see docs/guides/writing-ontologies.md)"
+                )
                 continue
             if slot.is_edge and not slot.ranges and not cls.abstract:
                 errors.append(
@@ -602,9 +590,11 @@ def _validate(ont: Ontology) -> str:
                     errors.append(
                         f"{where} edge `{slot.name}` property `{prop.name}` has invalid range `{prop.range}`"
                     )
-        for role in split_list(cls.annotations.get("bridge_role")):
-            if role not in BRIDGE_ROLES:
-                errors.append(f"{where} has unknown bridge_role `{role}`")
+        if "bridge_role" in cls.annotations:
+            errors.append(
+                f"{where} uses `bridge_role`, which is no longer supported; "
+                "declare the link in a bridges file instead (see docs/guides/writing-ontologies.md)"
+            )
 
         if cls.abstract:
             continue

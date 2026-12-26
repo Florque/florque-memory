@@ -17,8 +17,8 @@ schemaless, so it only uses the labels.
 - Column types come from the range: enums and text types are strings; a multi-range slot falls back to
   string.
 - A multivalued property is a list column.
-- An edge with no resolved targets (a bridge with no domain class tagged for its role) produces no
-  table. Nothing has to be cleaned up.
+- A bridge always has targets, because the merge rejects a bridge with an unknown class. A project
+  without a bridges file has no bridge tables.
 - Edges with the same name, in any classes, share one table, with their pairs unioned. This is how a
   project avoids duplicate relationship tables.
 - Target labels include every concrete subclass of a target class, across all discriminator values.

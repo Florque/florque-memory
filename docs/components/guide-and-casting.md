@@ -11,8 +11,8 @@ Two modules that turn the ontology into text an agent can read, and loose input 
   properties, and the rules.
 - `default_status(ontology)` and `supports_archiving(ontology)` tell the skill which defaults apply.
 
-Guides leave out bridges that have no resolved targets, so a standalone workgraph does not advertise
-`targets`.
+A standalone workgraph has no bridge edges at all, so its guide does not mention `targets` or `addresses`.
+Only a merged project adds them.
 
 ## Casting (`casting.py`)
 

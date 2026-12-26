@@ -6,16 +6,17 @@
 #
 # ONTOLOGY  a LinkML .yaml/.yml file, or the name of a bundled ontology in ontologies/
 #           (default: workgraph). The skill is named <ontology name>-memory.
-# MANIFEST  a project manifest (name, work, domain, optional domain_prefix): one work ontology
-#           and one domain ontology in one graph. The skill is named <project name>-memory.
+# MANIFEST  a project manifest (name, work, domain, optional domain_prefix and bridges): one work
+#           ontology, one domain ontology and the bridges between them, in one graph. The skill is named
+#           <project name>-memory.
 # TARGET    claude -> ~/.claude/skills, pi -> ~/.pi/agent/skills, or any directory (default: claude)
 #
 # Steps:
 #   1. install the memory-engine CLI globally (uv tool install --editable <this repo>) if it is
 #      not on PATH yet, so every generated skill shares one `mem`; --reinstall-cli forces it
 #   2. generate SKILL.md, references/ and scripts/mem into <data dir>/skills/<name>-memory
-#      ($MEMORY_DATA_DIR, else the per-user data dir). A project skill also copies its manifest
-#      and both ontologies into references/
+#      ($MEMORY_DATA_DIR, else the per-user data dir). A project skill also copies its manifest,
+#      both ontologies and its bridges file into references/
 #   3. symlink that directory into each target
 # Re-run after editing the ontology to regenerate the skill; the links stay valid.
 # Each skill keeps its own database: <data dir>/<ontology name>.lbdb.

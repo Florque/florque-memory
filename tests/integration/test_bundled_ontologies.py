@@ -128,7 +128,8 @@ def test_project_examples_are_valid_writes_and_skill_builds(tmp_path):
 
     manifest = tmp_path / "payments.yaml"
     manifest.write_text(
-        f"name: payments-platform\nwork: workgraph\ndomain: {bundled_ontologies()['architecture']}\n",
+        f"name: payments-platform\nwork: workgraph\ndomain: {bundled_ontologies()['architecture']}\n"
+        "bridges: workgraph-architecture\n",
         encoding="utf-8",
     )
     ontology = load_project(manifest)

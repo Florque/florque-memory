@@ -19,6 +19,7 @@ A project skill is named `<project name>-memory` and also holds:
 
 ```
 references/project.yaml    the manifest, with relative paths
+references/bridges.yaml    copy of the bridges file (only when the project has one)
 references/work.yaml       copy of the work ontology
 references/domain.yaml     copy of the domain ontology
 ```
@@ -41,8 +42,8 @@ the skill finds the same file from any working directory.
 ## The "Work and domain" section
 
 Present only for projects. It lists the work classes (plain names), the domain classes (the prefix),
-and every bridge with the role it targets and the domain classes it can reach. A bridge whose role has no
-tagged class says so, so an agent does not try to use it.
+and every bridge with its work class and the domain classes it can reach, with the description from the bridges
+file. Without a bridges file the section says that no bridges are defined.
 
 ## Safety
 

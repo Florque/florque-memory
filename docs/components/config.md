@@ -46,13 +46,14 @@ Passing both `--ontology` and `--project` is an error. In project mode the envir
 
 ## Project manifests
 
-`load_manifest(path)` returns a `ProjectManifest(name, work, domain, domain_prefix, source)`.
+`load_manifest(path)` returns a `ProjectManifest(name, work, domain, domain_prefix, source, db, bridges)`.
 
 Rules:
 
 - `name` is required and non-empty.
 - `domain` is required.
 - `work` defaults to `workgraph`; `domain_prefix` defaults to `dom`.
+- `bridges` is optional: a bridges file path, or a bundled bridge set name (`ontologies/bridges/<name>.yaml`, see `bundled_bridges()`).
 - `db` is an optional file path, resolved against the manifest's folder, or `:memory:`. It must be quoted
   in YAML when it is `:memory:`. Without it the database is `<data dir>/<name>.lbdb`.
 - Unknown keys are rejected; `work` and `domain` must differ.

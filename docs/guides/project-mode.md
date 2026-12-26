@@ -17,11 +17,12 @@ are the link between "what was done" and "what changed in the system".
 name: payments-platform        # project name; the database and skill are named after it
 work: workgraph                # optional, default: workgraph (bundled name or a file path)
 domain: architecture           # required: bundled name or a file path
+bridges: workgraph-architecture # optional: bundled bridge set name or a file path
 domain_prefix: dom             # optional, default: dom
 db: ./memory/payments.lbdb     # optional: where the graph file lives (default: the data dir)
 ```
 
-Relative paths (`work`, `domain`, `db`) resolve against the manifest's folder. Unknown keys are rejected.
+Relative paths (`work`, `domain`, `bridges`, `db`) resolve against the manifest's folder. Unknown keys are rejected.
 `work` and `domain` must be different ontologies. The manifest only references the ontologies; it holds no schema.
 
 ### Keep a project's data in the project
@@ -84,39 +85,46 @@ match always wins, so a work class called `Component` is never shadowed.
 
 ## 4. Bridges: linking work to the domain
 
-Bridges are edges from work items to domain items. They are optional, and they are defined by roles
-rather than by class names:
+Bridges are the links between the two ontologies. They live in their own YAML file, so neither ontology
+names the other and the work ontology stays usable on its own:
 
-- a **domain class** declares the roles it plays: `bridge_role: component`, or several roles
-  separated by commas;
-- a **work edge** declares the role it targets: `target_role: finding`.
-
-At merge time every role edge is expanded into the domain classes tagged with that role. A role nobody
-tags produces no edge, so the work ontology still loads and works on its own.
-
-Allowed roles: `system`, `component`, `finding`, `decision`, `data`.
-
-The bundled ontologies provide these bridges:
-
-| Work edge (from) | Role | Domain classes tagged with it |
-|---|---|---|
-| `scope` (WorkItem) | system | `System` |
-| `targets` (WorkItem) | component | `Component` |
-| `addresses` (WorkItem) | finding | `Finding` |
-| `changes` (WorkItem) | data | `DataEntity` |
-| `implements` (WorkItem) | decision | `Decision` |
-| `measures` (Signal) | component | `Component` |
-
-Example, with the architecture domain:
-
-```sh
-mem remember Finding ...                       # dom_Finding, must affect a component
-mem remember WorkItem -j '{"id":"t-cache", ..., "part_of":"init-reliability",
-                           "addresses":["f-cache"], "targets":["checkout-api"]}'
-mem context f-cache                            # shows the task as an incoming `addresses` link
+```yaml
+# workgraph-architecture (bundled: ontologies/bridges/workgraph-architecture.yaml)
+name: workgraph-architecture
+bridges:
+  - name: targets           # the edge added to the work class
+    from: WorkItem          # a work class, unprefixed
+    to: [Component]         # domain classes, unprefixed; the merge adds the prefix
+    description: This work changes that component.
 ```
 
-Bridges have no cycle checks of their own. Cycle and requirement checks stay inside each module.
+- Each bridge adds one **optional, multivalued** edge to its work class, pointing at the domain classes in `to`.
+- The merge checks both ends. An unknown work class, an unknown or abstract domain class, or a name the work class
+  already uses is an error that names the bridge.
+- Without a bridges file the project still works; the graph simply has no links.
+
+The bundled set `workgraph-architecture` provides:
+
+| Work class (`from`) | Edge | Domain classes (`to`) |
+|---|---|---|
+| `WorkItem` | `scope` | `System` |
+| `WorkItem` | `targets` | `Component` |
+| `WorkItem` | `addresses` | `Finding` |
+| `WorkItem` | `changes` | `DataEntity` |
+| `WorkItem` | `implements` | `Decision` |
+| `Signal` | `measures` | `Component`, `System` |
+| `DeliveryItem` | `realizes` | `Component`, `DataEntity` |
+
+`DeliveryItem` is a work class: the result of a task, such as a commit, pull request or release. A task links to
+its results with the work edge `produces`. A result then `realizes` the domain items it touches. Example:
+
+```sh
+mem remember WorkItem -j '{"id":"t-retry", ..., "produces":["commit-abc123"], "targets":["checkout-api"]}'
+mem remember DeliveryItem -j '{"id":"commit-abc123", ..., "realizes":["checkout-api"]}'
+mem context checkout-api                # the task and the delivery item show as incoming links
+```
+
+To write your own domain ontology and bridges, see [writing ontologies](writing-ontologies.md).
 
 ## 5. What the merged project does not do
 

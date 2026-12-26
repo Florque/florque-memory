@@ -71,12 +71,31 @@ def resolve_ontology(ref: str | os.PathLike) -> Path:
     raise OntologyError(f"Ontology `{ref}` is neither a file nor a bundled ontology (bundled: {known})")
 
 
+def bundled_bridges() -> dict[str, Path]:
+    """Bundled bridge sets by name (`ontologies/bridges/workgraph-architecture.yaml` -> `workgraph-architecture`)."""
+    root = ontologies_dir() / "bridges"
+    files = sorted([*root.glob("*.yaml"), *root.glob("*.yml")]) if root.is_dir() else []
+    return {f.stem: f for f in files}
+
+
+def resolve_bridges(ref: str | os.PathLike) -> Path:
+    """An existing bridges file, or the name of a bundled bridge set."""
+    path = Path(ref).expanduser()
+    if path.is_file():
+        return path
+    bundled = bundled_bridges()
+    if str(ref) in bundled:
+        return bundled[str(ref)]
+    known = ", ".join(sorted(bundled)) or "none"
+    raise OntologyError(f"Bridges `{ref}` are neither a file nor a bundled bridge set (bundled: {known})")
+
+
 def default_ontology_path() -> Path:
     return resolve_ontology(DEFAULT_ONTOLOGY)
 
 
 DEFAULT_WORK_ONTOLOGY = "workgraph"
-_MANIFEST_KEYS = {"name", "work", "domain", "domain_prefix", "db"}
+_MANIFEST_KEYS = {"name", "work", "domain", "domain_prefix", "bridges", "db"}
 DEFAULT_DOMAIN_PREFIX = "dom"
 
 
@@ -93,12 +112,14 @@ class ProjectManifest:
     domain_prefix: str = DEFAULT_DOMAIN_PREFIX
     source: Path | None = None
     db: str | None = None  # absolute database file, or ":memory:"; None = the default data-dir file
+    bridges: Path | None = None  # the bridges file linking work and domain; None = no bridges
 
 
 def load_manifest(path: str | os.PathLike) -> ProjectManifest:
     """Read a project manifest (`name`, `work`, `domain`). Relative paths resolve against the manifest.
 
     `work` defaults to the bundled `workgraph` ontology. Both ontologies may be a bundled name or a file.
+    `bridges` is optional: a bundled bridges name or a file path.
     """
     import yaml  # local import: only project mode needs YAML here
 
@@ -122,13 +143,13 @@ def load_manifest(path: str | os.PathLike) -> ProjectManifest:
     if not data.get("domain"):
         raise OntologyError(f"Project manifest `{source}` needs a `domain` ontology")
 
-    def locate(key: str, ref: str) -> Path:
+    def locate(key: str, ref: str, resolver=resolve_ontology) -> Path:
         if not isinstance(ref, str):
             raise OntologyError(f"`{key}` in `{source}` must be a bundled name or a file path")
         candidate = Path(ref).expanduser()
         if not candidate.is_absolute() and (source.parent / candidate).is_file():
             return (source.parent / candidate).resolve()
-        return resolve_ontology(ref)
+        return resolver(ref)
 
     work = locate("work", data.get("work") or DEFAULT_WORK_ONTOLOGY)
     domain = locate("domain", data["domain"])
@@ -137,9 +158,13 @@ def load_manifest(path: str | os.PathLike) -> ProjectManifest:
     prefix = data.get("domain_prefix", DEFAULT_DOMAIN_PREFIX)
     if not isinstance(prefix, str):
         raise OntologyError(f"`domain_prefix` in `{source}` must be a string")
+    bridges = None
+    if data.get("bridges") is not None:
+        bridges = locate("bridges", data["bridges"], resolve_bridges)
     db = _manifest_db(source, data.get("db"))
     return ProjectManifest(
-        name=name.strip(), work=work, domain=domain, domain_prefix=prefix, source=source, db=db
+        name=name.strip(), work=work, domain=domain, domain_prefix=prefix, source=source, db=db,
+        bridges=bridges,
     )
 
 

@@ -1,0 +1,34 @@
+# Links between the bundled workgraph and architecture ontologies.
+# Use it in a project manifest:  bridges: workgraph-architecture
+# Every bridge adds one optional, multivalued edge to the work class in `from`, pointing at the
+# domain classes in `to`. Names are unprefixed: the merge adds the domain prefix (`dom_`) itself.
+name: workgraph-architecture
+bridges:
+  - name: scope
+    from: WorkItem
+    to: [System]
+    description: This initiative covers that system.
+  - name: targets
+    from: WorkItem
+    to: [Component]
+    description: This work changes that component.
+  - name: addresses
+    from: WorkItem
+    to: [Finding]
+    description: This work resolves that finding.
+  - name: changes
+    from: WorkItem
+    to: [DataEntity]
+    description: This work changes that data entity.
+  - name: implements
+    from: WorkItem
+    to: [Decision]
+    description: This work carries out that decision.
+  - name: measures
+    from: Signal
+    to: [Component, System]
+    description: This observation measures that component or system.
+  - name: realizes
+    from: DeliveryItem
+    to: [Component, DataEntity]
+    description: This delivered result realizes that component or data entity.

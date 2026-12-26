@@ -18,6 +18,7 @@ main components work.
 |---|---|---|
 | [Configuration](components/config.md) | `config.py` | Settings, data directory, ontology and manifest lookup |
 | [Ontology parser](components/parser.md) | `core/parser.py` | LinkML subset to the internal model, with load-time checks |
+| [Writing ontologies](guides/writing-ontologies.md) | `ontologies/`, `ontologies/bridges/` | How to write a domain ontology and a bridges file, and what the engine checks |
 | [Project merge](components/project.md) | `core/project.py` | Merges a work and a domain ontology into one graph |
 | [Engine](components/engine.md) | `core/engine.py` | Validated writes, links, reads, context and graph checks |
 | [Schema](components/schema.md) | `core/schema.py` | Ontology to node and relationship tables |

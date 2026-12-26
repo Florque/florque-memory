@@ -36,7 +36,6 @@ classes:
 
   # ---- structure -------------------------------------------------
   System:
-    annotations: {bridge_role: system}
     description: Top-level scope of a healthcheck (a product, platform or bounded context).
     is_a: NamedThing
     attributes:
@@ -49,7 +48,6 @@ classes:
         multivalued: true
 
   Component:
-    annotations: {bridge_role: component}
     description: Any deployable or logically distinct building block, nestable via part_of.
     is_a: NamedThing
     attributes:
@@ -103,7 +101,6 @@ classes:
         description: What happens to source when target is slow/down (timeout, retry, fallback, cascade).
 
   DataEntity:
-    annotations: {bridge_role: data}
     description: A significant data set or store content, owned by one component.
     is_a: NamedThing
     attributes:
@@ -146,7 +143,6 @@ classes:
         range: date
 
   Decision:
-    annotations: {bridge_role: decision}
     description: Architectural decision (ADR-style) including constraints that shape the design.
     is_a: NamedThing
     attributes:
@@ -161,7 +157,6 @@ classes:
         multivalued: true
 
   Finding:
-    annotations: {bridge_role: finding}
     description: Healthcheck result - a risk, weakness or limit discovered in the architecture.
     is_a: NamedThing
     slots: [evidence]
