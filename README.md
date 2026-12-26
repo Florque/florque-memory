@@ -40,20 +40,77 @@ generated skill tells the agent which classes matter, which links to follow and 
 So an agent does not need the whole project in its prompt. It asks the graph for what the task needs, and
 stores what it learns in the right place.
 
-It is more than agent memory. It is a shared data layer with two kinds of users:
-
-- **Agents (today).** Each ontology becomes an [Agent Skill](#install-a-skill). Agents can search
-  and load context safely, and they can create and update records safely. An invalid write is
-  rejected with the reasons and changes nothing, so the agent fixes it and retries.
-- **Apps (planned for the next iteration).** Deterministic, UI-based applications will read and
-  write the same graph under the same ontology rules, so people and agents work on one source of truth.
+Each ontology becomes an [Agent Skill](#install-a-skill). Agents can search and load context safely, 
+and they can create and update records safely. An invalid write is rejected with the reasons and changes nothing, so the agent fixes it and retries.
 
 Nothing is hard-coded: change the ontology, and the skill, validation and agent guide all follow.
 By default the data lives in [Ladybug](https://github.com/LadybugDB/ladybug), an embedded graph
 database stored in one file with no server. [Neo4j](#neo4j-backend) is optional.
 
-A memory can hold one ontology, or a **project**: a work ontology (plans, goals, what is done) and a
-domain ontology (systems, components, findings) in one graph, linked by [bridges](#project-mode-work--domain-in-one-memory).
+A memory can hold just a work ontology (plans, goals, what is done) or also a
+domain ontology (for software domain: systems, components, findings) in one graph, linked by [bridges](#project-mode-work--domain-in-one-memory) to have graph branches connected.
+
+A minimal domain ontology for a software project could look like this. It has three classes: what the
+system *provides*, what it is *made of*, and why it is built that way.
+
+```yaml
+id: https://example.com/software-domain
+name: software_domain
+title: Software domain
+description: What a software system provides, what it is made of, and why.
+default_range: string
+prefixes:
+  linkml: https://w3id.org/linkml/
+imports: [linkml:types]
+
+slots:
+  id: {identifier: true, required: true, description: "Stable id, e.g. checkout-api."}
+  name: {required: true}
+  summary: {description: "One to three sentences on what this is and why it matters."}
+  part_of:
+    range: Component
+    annotations: {edge: true}
+    description: "This component is part of that component."
+  depends_on:
+    range: Component
+    multivalued: true
+    annotations: {edge: true, edge_properties: "reason: string (required)"}
+    description: "This component needs that component. Say why in reason."
+  implements:
+    range: Feature
+    multivalued: true
+    annotations: {edge: true}
+    description: "This component implements that feature."
+  justified_by:
+    range: Decision
+    multivalued: true
+    annotations: {edge: true}
+    description: "This component exists or is shaped this way because of that decision."
+
+classes:
+  Feature:
+    description: A capability the system provides to its users.
+    annotations:
+      use_when: Something a user or another system can rely on.
+      not_for: Code modules (use Component).
+    slots: [id, name, summary]
+
+  Component:
+    description: A deployable unit or module that implements features.
+    annotations:
+      use_when: Something that is built, deployed or run separately.
+      not_for: User-visible behaviour (use Feature).
+    slots: [id, name, summary, part_of, depends_on, implements, justified_by]
+
+  Decision:
+    description: A choice about how the system is built, with the reason for it.
+    annotations:
+      use_when: A technology, pattern or trade-off that others must respect.
+      not_for: Plans or tasks (use WorkItem in the work ontology).
+    slots: [id, name, summary]
+```
+
+
 
 > The Python package and CLI are named `memory-engine`.
 
