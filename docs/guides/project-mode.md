@@ -113,15 +113,15 @@ The bundled set `workgraph-architecture` provides:
 | `WorkItem` | `changes` | `DataEntity` |
 | `WorkItem` | `implements` | `Decision` |
 | `Signal` | `measures` | `Component`, `System` |
-| `DeliveryItem` | `realizes` | `Component`, `DataEntity` |
+| `Deliverable` | `realizes` | `Component`, `DataEntity` |
 
-`DeliveryItem` is a work class: the result of a task, such as a commit, pull request or release. A task links to
+`Deliverable` is a work class: the result of a task, such as a commit, pull request or release. A task links to
 its results with the work edge `produces`. A result then `realizes` the domain items it touches. Example:
 
 ```sh
 mem remember WorkItem -j '{"id":"t-retry", ..., "produces":["commit-abc123"], "targets":["checkout-api"]}'
-mem remember DeliveryItem -j '{"id":"commit-abc123", ..., "realizes":["checkout-api"]}'
-mem context checkout-api                # the task and the delivery item show as incoming links
+mem remember Deliverable -j '{"id":"commit-abc123", ..., "realizes":["checkout-api"]}'
+mem context checkout-api                # the task and the deliverable show as incoming links
 ```
 
 To write your own domain ontology and bridges, see [writing ontologies](writing-ontologies.md).

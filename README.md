@@ -15,7 +15,7 @@ inside prose.
 What is needed is a dynamic, structured way to store and retrieve knowledge: a **graph**.
 
 florque-memory stores work- and domain-related information as a graph of interconnected items.
-The connections are logical, not only semantic. For example, a task *produces* a delivery item,
+The connections are logical, not only semantic. For example, a task *produces* a deliverable,
 which *realizes* a component, and a feature *requires* another feature *because* of a stated reason. An agent can follow those links
 to get exactly the context a task needs, and the ontology guarantees that every write keeps the
 graph consistent.
@@ -189,7 +189,7 @@ memory-engine skill build-project payments.yaml
 - **Bridges.** A separate YAML file names the links: `from` a work class, `to` one or more domain
   classes. Each bridge becomes one optional edge. Neither ontology names the other, so the work
   ontology works on its own. The bundled `workgraph-architecture` set links work items to systems,
-  components, findings, data and decisions, and delivered results to components.
+  components, findings, data and decisions, and deliverables to components.
 
 Full details, examples and limits: [docs/guides/project-mode.md](docs/guides/project-mode.md).
 

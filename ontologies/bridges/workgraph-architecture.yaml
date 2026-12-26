@@ -29,6 +29,6 @@ bridges:
     to: [Component, System]
     description: This observation measures that component or system.
   - name: realizes
-    from: DeliveryItem
+    from: Deliverable
     to: [Component, DataEntity]
-    description: This delivered result realizes that component or data entity.
+    description: This deliverable realizes that component or data entity.

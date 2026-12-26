@@ -84,9 +84,9 @@ names both sides, so it is the only file that knows about both ontologies. Neith
 name: payments-links        # optional, default: the file name
 bridges:
   - name: realizes          # the edge added to the work class
-    from: DeliveryItem      # a work class, unprefixed
+    from: Deliverable      # a work class, unprefixed
     to: [Component, Feature]  # domain classes, unprefixed
-    description: This delivered result realizes that component or feature.
+    description: This deliverable realizes that component or feature.
 
   - name: targets
     from: WorkItem
@@ -114,18 +114,18 @@ ontology (like `requires` above). To link two work items, use a relationship in 
 
 ### Example: a delivered commit realizes a domain item
 
-The work ontology has a `DeliveryItem` (the result of a task) and a `WorkItem.produces` edge to it. The bridge
+The work ontology has a `Deliverable` (the result of a task) and a `WorkItem.produces` edge to it. The bridge
 says what the result touches in the domain:
 
 ```yaml
 bridges:
   - name: realizes
-    from: DeliveryItem
+    from: Deliverable
     to: [Component, Feature]
 ```
 
 A task then reads: "`task-retry` produces `commit-abc123`, which realizes `checkout-api` and the Retry feature." The
-delivery item is the entry point, and the domain items around it explain why it exists.
+deliverable is the entry point, and the domain items around it explain why it exists.
 
 ## 3. Bundled bridges
 
@@ -133,7 +133,7 @@ delivery item is the entry point, and the domain items around it explain why it 
 
 | Name | Links |
 |---|---|
-| `workgraph-architecture` | `scope`, `targets`, `addresses`, `changes`, `implements` from `WorkItem`; `measures` from `Signal`; `realizes` from `DeliveryItem` |
+| `workgraph-architecture` | `scope`, `targets`, `addresses`, `changes`, `implements` from `WorkItem`; `measures` from `Signal`; `realizes` from `Deliverable` |
 
 Add a file to `ontologies/bridges/` to make a new set available by name.
 

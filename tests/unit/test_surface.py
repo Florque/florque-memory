@@ -91,6 +91,14 @@ def test_cli_tools_lists_registry():
     assert [t["name"] for t in payload["tools"]] == list(TOOLS)
 
 
+def test_cli_init_creates_the_database_once(tmp_path):
+    target = tmp_path / "project" / "graph.lbdb"
+    first = json.loads(CliRunner().invoke(main, ["--ontology", "family_tree", "--db", str(target), "init"]).output)
+    assert first["status"] == "success" and first["created"] is True and target.exists()
+    again = json.loads(CliRunner().invoke(main, ["--ontology", "family_tree", "--db", str(target), "init"]).output)
+    assert again["created"] is False
+
+
 def test_cli_db_path(tmp_path, monkeypatch):
     payload = json.loads(CliRunner().invoke(main, ["--ontology", "family_tree", "db-path"]).output)
     assert payload["path"] == str(tmp_path / "data" / "family-tree.lbdb")

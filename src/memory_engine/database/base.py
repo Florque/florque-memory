@@ -129,4 +129,9 @@ class GraphDriver(Protocol):
         """Store the identity stamp for `name`. Ladybug keeps one stamp per file; Neo4j one per name."""
         ...
 
+    def read_query(self, cypher: str, params: Mapping[str, Any]) -> tuple[list[str], list[list[Any]]]:
+        """Run a Cypher query on a connection that cannot write, return (column names, rows).
+        Raises QueryError when this driver was not opened read-only."""
+        ...
+
     def close(self) -> None: ...

@@ -61,3 +61,11 @@ is skipped when no server is reachable. The identity round-trip is part of the c
 
 - [Database identity](../guides/database-identity.md): what the stamp means.
 - [Configuration](config.md): how the backend and file path are chosen.
+
+## Read-only access
+
+- **Ladybug:** `read_only=True` opens the file with `Database(path, read_only=True)`. The engine refuses writes;
+  a read-only open never creates a database, never writes the identity stamp and never migrates tables.
+- **Neo4j:** `read_only=True` runs `read_query` in a read-mode session (`default_access_mode=READ`). The server
+  refuses writes inside it. This path is verified only when a Neo4j server is available (`docker compose up -d`).
+- A read-write driver refuses `read_query` with `query_failed`, so raw queries always go through a read-only connection.
