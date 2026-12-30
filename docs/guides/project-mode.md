@@ -10,13 +10,16 @@ A project memory holds two ontologies in one graph and one database:
 Work and domain have different owners and change at different speeds. Work edges to domain items
 are the link between "what was done" and "what changed in the system".
 
+To keep one ontology without `workgraph`, for example `family_tree`, choose "One ontology" in `./install.sh`. In
+a manifest, name it as `work` and leave out `domain`; its class names then stay unprefixed.
+
 ## 1. Write a manifest
 
 ```yaml
 # payments.yaml
 name: payments-platform        # project name; the database and skill are named after it
 work: workgraph                # optional, default: workgraph (bundled name or a file path)
-domain: architecture           # required: bundled name or a file path
+domain: architecture           # optional: bundled name or a file path
 bridges: workgraph-architecture # optional: bundled bridge set name or a file path
 domain_prefix: dom             # optional, default: dom
 db: ./memory/payments.lbdb     # optional: where the graph file lives (default: the data dir)

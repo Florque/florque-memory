@@ -15,6 +15,7 @@ and refreshes the CLI; the database is never touched.
 
 from __future__ import annotations
 
+import itertools
 import os
 import re
 import subprocess
@@ -24,7 +25,14 @@ from pathlib import Path
 import click
 import yaml
 
-from .config import bundled_bridges, bundled_ontologies, resolve_bridges, resolve_ontology, slug
+from .config import (
+    DEFAULT_WORK_ONTOLOGY,
+    bundled_bridges,
+    bundled_ontologies,
+    resolve_bridges,
+    resolve_ontology,
+    slug,
+)
 from .core.parser import load_ontology
 from .core.bridges import load_bridges
 from .core.errors import MemoryEngineError, OntologyError
@@ -34,6 +42,13 @@ from .core.skill import _source_checkout, build_project_skill, skill_name
 AGENTS = ("claude", "codex", "pi")
 # Codex and Pi read `.agents/skills` of the project themselves. Claude Code only reads `.claude/skills`.
 AGENT_LINKS = {"claude": Path(".claude") / "skills"}
+# what the memory keeps: the answer decides which ontology questions follow
+WORK_ONLY, WORK_AND_DOMAIN, SINGLE = "1", "2", "3"
+CONTENTS = {
+    WORK_ONLY: "Work only: projects, goals, tasks (workgraph)",
+    WORK_AND_DOMAIN: "Work and a domain: the same, linked to knowledge about your subject",
+    SINGLE: "One ontology of your choice, without workgraph (for example family_tree)",
+}
 DOMAIN_PREFIX = re.compile(r"^[A-Za-z][A-Za-z0-9]*$")
 # how a generated skill finds the project's CLI: relative to the skill folder, so the project can move
 ENGINE_BIN = '"$skill_dir/../../venv/bin/memory-engine"'
@@ -43,8 +58,8 @@ ENGINE_BIN = '"$skill_dir/../../venv/bin/memory-engine"'
 class Answers:
     project_dir: Path
     name: str
-    work: str  # bundled name or absolute file path
-    domain: str | None  # bundled name, absolute file path, or None for a work-only memory
+    work: str  # bundled name or absolute file path; the only ontology when there is no domain
+    domain: str | None  # bundled name, absolute file path, or None for a single-ontology memory
     domain_prefix: str
     bridges: str | None  # bundled name, absolute file path, or None
     agents: tuple[str, ...]
@@ -90,16 +105,22 @@ def _ref(raw: str) -> str:
     return str(path.resolve()) if path.is_file() else raw
 
 
-def _work_check(raw: str) -> str:
+def _ontology_check(raw: str) -> str:
     load_ontology(resolve_ontology(raw))  # validates the file or bundled ontology now, not at install time
     return _ref(raw)
 
 
-def _domain_check(raw: str) -> str | None:
-    if raw.lower() == "none":
-        return None
-    load_ontology(resolve_ontology(raw))
-    return _ref(raw)
+def _domain_check(raw: str, work: str) -> str:
+    ref = _ontology_check(raw)
+    if resolve_ontology(ref).resolve() == resolve_ontology(work).resolve():
+        raise ValueError("the domain must be a different ontology than the work one")
+    return ref
+
+
+def _content_check(raw: str) -> str:
+    if raw not in CONTENTS:
+        raise ValueError(f"answer {', '.join(CONTENTS)}")
+    return raw
 
 
 def _prefix_check(raw: str) -> str:
@@ -124,41 +145,45 @@ def _agents_check(raw: str) -> tuple[str, ...]:
 
 
 def ask_all() -> Answers:
-    """The interactive flow. Each question is asked once, and each one is checked before the next."""
+    """The interactive flow. Each question is checked before the next; ones that don't apply are skipped."""
     click.echo("florque-memory installer. Press Enter to accept a default in [brackets].\n")
+    numbers = itertools.count(1)
 
-    folder = _ask("1. Project folder (the project you work in)", check=_folder)
-    name = _ask("2. Project name", default=slug(folder.name))
-    work = _ask(
-        "3. Work ontology: bundled name or YAML file",
-        default="workgraph",
-        check=_work_check,
-    )
-    click.echo(f"   bundled ontologies: {', '.join(sorted(bundled_ontologies()))}")
-    domain = _ask(
-        "4. Domain ontology: bundled name, YAML file, or none for work only",
-        default="none",
-        check=_domain_check,
-    )
-    prefix = "dom"
-    bridges = None
-    if domain is not None:
-        prefix = _ask("5. Domain prefix (namespaces the domain names in the graph)", default="dom", check=_prefix_check)
+    def ask(question: str, *, default: str | None = None, check=None):
+        return _ask(f"{next(numbers)}. {question}", default=default, check=check)
+
+    folder = ask("Project folder (the project you work in)", check=_folder)
+    name = ask("Project name", default=slug(folder.name))
+
+    click.echo("\nWhat should this memory keep?")
+    for key, label in CONTENTS.items():
+        click.echo(f"   {key}) {label}")
+    content = ask("Your choice", default=WORK_ONLY, check=_content_check)
+
+    work, domain, prefix, bridges = DEFAULT_WORK_ONTOLOGY, None, "dom", None
+    if content != WORK_ONLY:
+        click.echo(f"\nBundled ontologies: {', '.join(sorted(bundled_ontologies()))}")
+    if content == SINGLE:
+        work = ask("Ontology: bundled name or YAML file", check=_ontology_check)
+    elif content == WORK_AND_DOMAIN:
+        work = ask("Work ontology: bundled name or YAML file", default=DEFAULT_WORK_ONTOLOGY, check=_ontology_check)
+        domain = ask("Domain ontology: bundled name or YAML file", check=lambda raw: _domain_check(raw, work))
+        prefix = ask("Domain prefix (namespaces the domain names in the graph)", default="dom", check=_prefix_check)
         default_bridges = "workgraph-architecture" if (work == "workgraph" and domain == "architecture") else "none"
-        click.echo(f"   bundled bridge sets: {', '.join(sorted(bundled_bridges()))}")
-        bridges = _ask(
-            "6. Bridges between work and domain: bundled name, YAML file, or none",
+        click.echo(f"\nBundled bridge sets: {', '.join(sorted(bundled_bridges()))}")
+        bridges = ask(
+            "Bridges between work and domain: bundled name, YAML file, or none",
             default=default_bridges,
             check=_bridges_check,
         )
-    agents = _ask(
-        "7. Agents to set up (comma-separated: claude, codex, pi)",
+    agents = ask(
+        "Agents to set up (comma-separated: claude, codex, pi)",
         default=",".join(AGENTS),
         check=_agents_check,
     )
     db_default = str(folder / ".agents" / "memory" / f"{slug(name)}.lbdb")
-    db = _ask("8. Database file (relative paths start at the project folder)", default=db_default,
-              check=lambda raw: _database(raw, folder))
+    db = ask("Database file (relative paths start at the project folder)", default=db_default,
+             check=lambda raw: _database(raw, folder))
     return Answers(
         project_dir=folder,
         name=name,
@@ -176,10 +201,17 @@ def summary(answers: Answers) -> str:
         ("Project folder", answers.project_dir),
         ("Toolkit", answers.toolkit),
         ("Project name", answers.name),
-        ("Work ontology", answers.work),
-        ("Domain ontology", answers.domain or "none (work only)"),
-        ("Domain prefix", answers.domain_prefix if answers.domain else "-"),
-        ("Bridges", answers.bridges or "none"),
+    ]
+    if answers.domain is None:
+        rows.append(("Ontology", answers.work))
+    else:
+        rows += [
+            ("Work ontology", answers.work),
+            ("Domain ontology", answers.domain),
+            ("Domain prefix", answers.domain_prefix),
+            ("Bridges", answers.bridges or "none"),
+        ]
+    rows += [
         ("Agents", ", ".join(answers.agents)),
         ("Database", answers.db_path),
     ]
@@ -240,7 +272,7 @@ def install(answers: Answers, repo: Path, *, cli_installer=None) -> dict[str, ob
     db = str(answers.db_path)
     answers.db_path.parent.mkdir(parents=True, exist_ok=True)
 
-    # every install is a project, even work-only: it is named after the project, and a domain can be added later
+    # every install is a project, even with one ontology: the memory is named after the project
     manifest = toolkit / "memory" / "project.yaml"
     manifest.parent.mkdir(parents=True, exist_ok=True)
     data = {"name": answers.name, "work": answers.work, "db": db}

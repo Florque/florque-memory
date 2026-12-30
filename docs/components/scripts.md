@@ -13,20 +13,20 @@ environment. The installer asks each question in turn and checks each answer bef
 
 1. project folder (required, must exist)
 2. project name (default: the folder name)
-3. work ontology (default `workgraph`; a bundled name or a YAML file)
-4. domain ontology (a bundled name, a YAML file, or `none` for a work-only memory)
-5. domain prefix (only with a domain; default `dom`)
-6. bridges (only with a domain; a bundled set, a YAML file, or `none`)
-7. agents (`claude`, `codex`, `pi`; default all three)
-8. database file (default `<project>/.agents/memory/<name>.lbdb`)
+3. what to keep (default 1), which decides the ontology questions that follow:
+   - 1, work only: uses `workgraph`, no further ontology questions
+   - 2, work and a domain: work ontology (default `workgraph`), domain ontology, domain prefix (default `dom`) and
+     bridges (a bundled set, a YAML file, or `none`)
+   - 3, one ontology: a bundled name or a YAML file, used without `workgraph`; written to the manifest as `work`
+4. agents (`claude`, `codex`, `pi`; default all three)
+5. database file (default `<project>/.agents/memory/<name>.lbdb`)
 
 After the summary is confirmed it:
 
 - creates `<project>/.agents/venv` with `memory-engine` installed from this clone (`uv venv` and
   `uv pip install -e`);
 - writes the manifest to `.agents/memory/project.yaml` and builds the skill into `.agents/skills/<name>-memory`
-  through `build_project_skill`. Even a work-only install is a project, named after the project, so a domain can
-  be added to its manifest later;
+  through `build_project_skill`. Even a single-ontology install is a project, named after the project;
 - links the skill into `.claude/skills/` for Claude Code. Codex and Pi read `.agents/skills/` directly;
 - writes `.agents/.gitignore`, which ignores the generated `venv/`, `memory/` and `skills/`.
 

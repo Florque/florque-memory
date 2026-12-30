@@ -65,7 +65,7 @@ listed the right ones. That is why new entries normally start as `proposed`, unt
 
 ## What you can keep in it
 
-A memory has one or two parts.
+Most memories have one or two parts.
 
 **1. Work: what we are doing.** This part is ready to use and is called `workgraph`. It covers projects, goals,
 tasks, documents, observations (such as feedback or a metric), people, and *deliverables*: the results of
@@ -82,6 +82,9 @@ what goes in it:
 
 Domain descriptions for [software architecture and family history](#ready-made-ontologies) are included. For
 anything else, you describe your own, and [an agent can draft it for you](#describe-your-own-domain).
+
+If you don't need to track work at all, a memory can also hold a single ontology of your choice. A family
+history, for example, can use `family_tree` alone.
 
 **Bridges** connect the two parts, so a task can point to the things it affects. In the campaign example,
 the task "rewrite the landing page" could be linked to the message it changes. Months later you can ask what
@@ -118,28 +121,30 @@ supported agent: Claude Code, Codex or Pi.
    cd florque-memory && ./install.sh
    ```
 
-3. Answer its questions, one at a time. Only the first has no default; for the others you can press Enter.
+3. Answer its questions, one at a time. Where it suggests an answer in [brackets], you can press Enter.
 
    | Question | What it means |
    |---|---|
    | Project folder | The folder you work in with your agent |
    | Project name | Used to name the memory and the skill |
-   | Work ontology | The rulebook for work. Keep `workgraph` unless you have your own |
-   | Domain ontology | The rulebook for your subject: `architecture`, `family_tree`, your own file, or `none` |
-   | Domain prefix | A short label that keeps domain names apart from work names. Keep `dom` |
-   | Bridges | The file that connects work and domain, or `none` |
+   | What to keep | `1` work only, `2` work and a domain, or `3` one ontology of your choice, without `workgraph` |
+   | Ontology | *Choice 3.* The only rulebook: `family_tree`, `architecture`, or your own file |
+   | Work ontology | *Choice 2.* The rulebook for work. Keep `workgraph` unless you have your own |
+   | Domain ontology | *Choice 2.* The rulebook for your subject: `architecture`, `family_tree`, or your own file |
+   | Domain prefix | *Choice 2.* A short label that keeps domain names apart from work names. Keep `dom` |
+   | Bridges | *Choice 2.* The file that connects work and domain, or `none` |
    | Agents | Which of `claude`, `codex` and `pi` you use |
    | Database file | Where the graph is stored. The suggested place is fine |
 
-   The prefix and bridges questions appear only if you choose a domain.
+   Questions marked with a choice appear only if you pick it.
 
 4. Check the summary and confirm. Then start a **new** agent session in your project folder, so the agent
    picks up the skill.
 
 Good to know:
 
-- **Choose the domain before you start filling the memory.** Adding one to a memory that already has entries is
-  not supported yet: the existing database refuses to open, to protect its contents.
+- **Decide what to keep before you start filling the memory.** Adding a domain, or adding work to a
+  single-ontology memory, is not supported yet: the existing database refuses to open, to protect its contents.
 - **Back up your memory.** It is one file, `.agents/memory/<name>.lbdb` in your project. The installer tells git
   to ignore it, so pushing your project does **not** save a copy. Copy the file while no agent is using it.
 - **Don't move or delete the downloaded `florque-memory` folder.** The installed tool runs from it.
@@ -262,8 +267,8 @@ The full guide, including bridges, is [Writing ontologies](docs/guides/writing-o
 | Name | Use it as | What it describes | Based on |
 |---|---|---|---|
 | `workgraph` | work | Projects, goals, initiatives, epics, tasks and bugs, deliverables, documents, signals (observations), and actors (people, teams, agents) | OKRs (goals with measurable results) and agile planning (big work split into smaller pieces) |
-| `architecture` | domain | How a software system is built: systems, components, interactions, data, flows, quality objectives, decisions, findings (problems discovered), improvements | A minimal general-purpose model |
-| `family_tree` | domain, or on its own as the work ontology | Trees, people, families, life events, places, and sources with their reliability. Claims stay `proposed` until a source confirms them | [GEDCOM 7](https://gedcom.io/specifications/FamilySearchGEDCOMv7.html), the standard format of genealogy software |
+| `architecture` | domain, or on its own | How a software system is built: systems, components, interactions, data, flows, quality objectives, decisions, findings (problems discovered), improvements | A minimal general-purpose model |
+| `family_tree` | domain, or on its own | Trees, people, families, life events, places, and sources with their reliability. Claims stay `proposed` until a source confirms them | [GEDCOM 7](https://gedcom.io/specifications/FamilySearchGEDCOMv7.html), the standard format of genealogy software |
 
 A ready-made bridges file, `workgraph-architecture`, connects the first two.
 
