@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import replace
@@ -19,19 +20,44 @@ _TRUE = {"true", "yes", "y", "1", "on"}
 _FALSE = {"false", "no", "n", "0", "off"}
 
 
+_INT64 = 2**63  # what both databases store
+
+
+def show(value: Any) -> str:
+    """A received value for an error message, in JSON terms and kept short."""
+    kind = {dict: "object ", list: "list "}.get(type(value), "")
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    return kind + (text if len(text) <= 60 else text[:57] + "...")
+
+
 def _scalar(value: Any) -> None:
     if isinstance(value, (dict, list, tuple, set)):
-        raise CastError(f"expected a single value, got {type(value).__name__}")
+        raise CastError(f"expected a single value, got {show(value)}")
+
+
+def _unicode(text: str) -> str:
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:  # half of a surrogate pair; no database can store it
+        raise CastError("the text is not valid Unicode (it has an unpaired surrogate such as \\ud83d)") from None
+    return text
 
 
 def _to_string(value: Any) -> str:
     _scalar(value)
     if isinstance(value, (date, datetime)):
         return value.isoformat()
-    return str(value)
+    return _unicode(str(value))
 
 
 def _to_integer(value: Any) -> int:
+    number = _parse_integer(value)
+    if not -_INT64 <= number < _INT64:
+        raise CastError("the integer is too large (64-bit limit)")
+    return number
+
+
+def _parse_integer(value: Any) -> int:
     _scalar(value)
     if isinstance(value, bool):
         raise CastError("expected an integer, got a boolean")
@@ -126,6 +152,47 @@ def _to_enum(value: Any, enum: EnumDef) -> str:
         if _norm(name) == _norm(text):
             return name
     raise CastError(f"`{value}` is not a valid {enum.name}; allowed: {', '.join(enum.values)}")
+
+
+def cast_id(value: Any) -> str:
+    """A node id. Ids are strings; numbers are taken as their text, anything structured is refused, so a
+    database never sees (and never complains about) a non-string id."""
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        hint = ""
+        inner = value[0] if isinstance(value, (list, tuple)) and len(value) == 1 else None
+        if isinstance(value, Mapping):
+            inner = value.get("id")
+        if isinstance(inner, str) and inner.strip():
+            hint = f'; pass just "{inner.strip()}"'
+        raise CastError(f'expected a node id string such as "task-login", got {show(value)}{hint}')
+    text = _unicode(str(value)).strip()
+    if not text:
+        raise CastError('expected a node id string such as "task-login", got an empty string')
+    return text
+
+
+def cast_count(value: Any, low: int, high: int | None = None) -> int:
+    """A whole number argument such as a limit or a depth."""
+    wanted = f"a whole number between {low} and {high}" if high is not None else f"a whole number, {low} or more"
+    try:
+        number = _to_integer(value)
+    except CastError:
+        raise CastError(f"must be {wanted}, got {show(value)}") from None
+    if number < low or (high is not None and number > high):
+        raise CastError(f"must be {wanted}, got {number}")
+    return number
+
+
+def cast_flag(value: Any) -> bool:
+    return value is not None and _to_boolean(value)
+
+
+def cast_object(value: Any) -> dict[str, Any]:
+    """A JSON object argument. Strings and lists of pairs are refused rather than guessed at."""
+    if not isinstance(value, Mapping):
+        hint = "; it looks like JSON text: pass the object itself" if str(value).lstrip().startswith("{") else ""
+        raise CastError(f'must be a JSON object such as {{"title": "..."}}, got {show(value)}{hint}')
+    return {str(k): v for k, v in value.items()}
 
 
 def cast_value(value: Any, range_name: str, enums: Mapping[str, EnumDef]) -> Any:

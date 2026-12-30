@@ -10,6 +10,7 @@ nothing.
 |---|---|
 | `init()` | Create tables or constraints (idempotent); reports labels and identifier |
 | `remember(class, payload)` | Create or update a node, with its edges, upserting by `id` |
+| `update_field(id, field, value)` | Change one property of an existing node; the class comes from the stored node |
 | `link(src, slot, dst, props)` | Add one edge; a single-valued slot replaces the old edge |
 | `unlink(src, slot, dst)` | Remove one edge; refused if the node requires it |
 | `recall(class, filters, limit)` | Exact-match listing; an edge slot filters by target id |
@@ -22,6 +23,13 @@ nothing.
 
 - **Upsert by id.** An omitted id is generated (`<class>-<8 hex>`). An existing node of another class
   is an error.
+- **Partial updates.** An update needs only `id` and the slots that change. Slots left out keep their
+  values, required ones included.
+- **One property.** `update_field` goes through `remember`, so the same checks and system fields apply.
+  `None` clears an optional property. It refuses edge slots and names `link` / `unlink` instead, because
+  setting a many-valued edge would silently drop its other targets.
+- **Ids are strings.** Numbers are taken as text; objects, lists and booleans are refused before any
+  query runs, so the database never sees an id of the wrong type.
 - **Edges in a payload.** An edge slot present in the payload replaces that slot's outgoing edges. Slots
   left out are kept. Targets are ids, lists of ids, or `{"id": ..., <edge property>: ...}` objects.
 - **Defaults.** New nodes start as the ontology's default status when it has one (`proposed` for

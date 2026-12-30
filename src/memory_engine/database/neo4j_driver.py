@@ -5,7 +5,7 @@ but only after `_ident` checks they are plain identifiers, and they are backtick
 Property keys are never interpolated: filters use dynamic access (`n[k]`) on parameter maps.
 Native driver errors are translated into the driver-neutral DatabaseError family.
 
-Install with the `neo4j` extra: `pip install 'memory-engine[neo4j]'`.
+Install with the `neo4j` extra: `pip install 'florque-memory[neo4j]'`.
 """
 
 from __future__ import annotations
@@ -16,9 +16,9 @@ from collections.abc import Callable, Iterable, Mapping
 from typing import Any, TypeVar
 
 from neo4j import READ_ACCESS, GraphDatabase
-from neo4j.exceptions import AuthError, DriverError, Neo4jError, ServiceUnavailable
+from neo4j.exceptions import AuthError, ConfigurationError, DriverError, Neo4jError, ServiceUnavailable
 
-from ..core.errors import DatabaseError, DatabaseUnavailableError, NotFoundError, QueryError
+from ..core.errors import DatabaseError, DatabaseUnavailableError, NotFoundError, QueryError, ValidationError
 from .base import META_ID, META_TABLE, Edge, EdgeTargets, GraphSchema, Node
 from .base import ident as _ident
 
@@ -39,13 +39,23 @@ def _translated(fn: F) -> F:
             return fn(self, *args, **kwargs)
         except (ServiceUnavailable, OSError) as exc:
             raise DatabaseUnavailableError(
-                f"Cannot reach Neo4j at {self.uri} ({exc}). "
-                "Start it with `docker compose up -d` or set NEO4J_URI."
+                f"Cannot reach Neo4j at {self.uri}. Start it with `docker compose up -d` or set NEO4J_URI.",
+                detail=str(exc),
             ) from exc
         except AuthError as exc:
-            raise DatabaseAuthError(f"Neo4j rejected the credentials: {exc.message}") from exc
+            raise DatabaseAuthError(
+                "Neo4j rejected the credentials. Check NEO4J_USER and NEO4J_PASSWORD.", detail=str(exc)
+            ) from exc
+        except ConfigurationError as exc:  # e.g. a URI without a scheme
+            raise DatabaseUnavailableError(
+                f"The Neo4j connection settings are not usable (NEO4J_URI is `{self.uri}`): {exc}"
+            ) from exc
         except (Neo4jError, DriverError) as exc:
-            raise DatabaseError(str(exc)) from exc
+            raise DatabaseError(
+                "Neo4j failed while running an internal operation. This is a problem in the "
+                "database or in memory-engine, not in your request; report it with `detail`",
+                detail=str(exc),
+            ) from exc
 
     return wrapper  # type: ignore[return-value]
 
@@ -61,6 +71,7 @@ def _native(value: Any) -> Any:
 class Neo4jDynamicDriver:
     backend = "neo4j"
 
+    @_translated
     def __init__(
         self,
         uri: str,
@@ -107,8 +118,21 @@ class Neo4jDynamicDriver:
         try:
             with self._session(read=True) as session:
                 return session.execute_read(work)
+        except (AuthError, ServiceUnavailable):
+            raise  # not about the query; _translated names the connection problem
+        except (TypeError, ValueError, OverflowError) as exc:  # raised by the client while packing `params`
+            raise QueryError(
+                "A query parameter has a value Neo4j cannot take. Integers must fit in 64 bits",
+                detail=f"{type(exc).__name__}: {exc}",
+            ) from exc
         except Neo4jError as exc:
-            raise QueryError(f"query failed: {exc.message}") from exc
+            if exc.code == "Neo.ClientError.Statement.AccessMode":
+                raise QueryError(
+                    "The query tries to change the graph, but queries are read-only. Use remember_entity, "
+                    "update_field, link_entities or unlink_entities to write",
+                    detail=str(exc),
+                ) from exc
+            raise QueryError(f"The database rejected the Cypher query: {exc.message}", detail=str(exc)) from exc
 
     def _node(self, raw: Any) -> Node:
         props = {k: _native(v) for k, v in dict(raw).items()}
@@ -272,6 +296,35 @@ class Neo4jDynamicDriver:
 
         with self._session() as session:
             return session.execute_write(work) > 0
+
+    @_translated
+    def load_graph(self, nodes: Iterable[Node], edges: Iterable[Edge]) -> None:
+        nodes, edges = list(nodes), list(edges)
+        loaded = {n.id for n in nodes}
+
+        def work(tx: Any) -> None:
+            for node in nodes:
+                record = tx.run(f"MATCH (n:{BASE_LABEL} {{{self._id}: $id}}) RETURN n", id=node.id).single()
+                if record and (current := self._node(record["n"])).cls != node.cls:
+                    raise ValidationError(f"`{node.id}` is a {current.cls}, not a {node.cls}")
+                tx.run(
+                    f"MERGE (n:{BASE_LABEL} {{{self._id}: $id}}) SET n = $props, n:{_ident(node.cls)} "
+                    "WITH n OPTIONAL MATCH (n)-[r]->() DELETE r",
+                    id=node.id, props={**node.props, self.id_key: node.id},
+                ).consume()
+            for edge in edges:
+                record = None
+                if edge.src in loaded:
+                    record = tx.run(
+                        f"MATCH (a:{BASE_LABEL} {{{self._id}: $src}}), (b:{BASE_LABEL} {{{self._id}: $dst}}) "
+                        f"MERGE (a)-[r:{_ident(edge.rel)}]->(b) SET r = $props RETURN count(r) AS c",
+                        src=edge.src, dst=edge.dst, props=dict(edge.props),
+                    ).single()
+                if not record or record["c"] == 0:
+                    raise NotFoundError(f"Cannot link `{edge.src}` -[{edge.rel}]-> `{edge.dst}`: a node is missing")
+
+        with self._session() as session:
+            session.execute_write(work)
 
     # ---------------------------------------------------------------- identity stamp
 

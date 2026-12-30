@@ -1,5 +1,5 @@
-"""Storage interface the engine depends on. Implementations: LadybugDriver (embedded, default)
-and Neo4jDynamicDriver (server)."""
+"""Storage interface the engine depends on. Implementations: LadybugDriver (embedded, default),
+JsonDriver (embedded, one JSON file per node) and Neo4jDynamicDriver (server)."""
 
 from __future__ import annotations
 
@@ -120,6 +120,12 @@ class GraphDriver(Protocol):
         ...
 
     def remove_edge(self, src: str, rel: str, dst: str) -> bool: ...
+
+    def load_graph(self, nodes: Iterable[Node], edges: Iterable[Edge]) -> None:
+        """Atomically store nodes and edges exactly as given, timestamps included (snapshot import).
+        A node already stored under the same id and class is replaced, together with all its outgoing edges.
+        Every edge must start at one of `nodes`; its target may also be a node that is already stored."""
+        ...
 
     def read_meta(self, name: str) -> dict[str, Any] | None:
         """The identity stamp written for ontology/project `name`, or None if there is none."""

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from typing import Any
 
-from memory_engine.core.errors import NotFoundError
+from memory_engine.core.errors import NotFoundError, ValidationError
 from memory_engine.database.base import Edge, EdgeTargets, GraphSchema, Node
 
 
@@ -130,3 +131,24 @@ class InMemoryDriver:
 
     def remove_edge(self, src: str, rel: str, dst: str) -> bool:
         return self.rels.pop((src, rel, dst), None) is not None
+
+    def load_graph(self, nodes: Iterable[Node], edges: Iterable[Edge]) -> None:
+        nodes, edges = list(nodes), list(edges)
+        loaded = {n.id for n in nodes}
+        for node in nodes:
+            if node.id in self.nodes and self.nodes[node.id].cls != node.cls:
+                raise ValidationError(f"`{node.id}` is a {self.nodes[node.id].cls}, not a {node.cls}")
+        for e in edges:
+            if e.src not in loaded or not (e.dst in loaded or e.dst in self.nodes):
+                raise NotFoundError(f"Cannot link `{e.src}` -[{e.rel}]-> `{e.dst}`: a node is missing")
+        self.rels = {k: v for k, v in self.rels.items() if k[0] not in loaded}
+        self.nodes.update({n.id: Node(n.id, n.cls, {**n.props, self.id_key: n.id}) for n in nodes})
+        self.rels.update({(e.src, e.rel, e.dst): dict(e.props) for e in edges})
+
+
+def fake_cli(venv, source):
+    """Stands in for `uv venv` + `uv pip install`: a project-local CLI that runs this test's own package."""
+    (venv / "bin").mkdir(parents=True, exist_ok=True)
+    exe = venv / "bin" / "memory-engine"
+    exe.write_text(f'#!/bin/sh\nexec "{sys.executable}" -m memory_engine.cli "$@"\n')
+    exe.chmod(0o755)

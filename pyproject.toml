@@ -1,5 +1,5 @@
 [project]
-name = "memory-engine"
+name = "florque-memory"
 version = "0.1.0"
 description = "Ontology-governed graph memory for coding agents (Ladybug or Neo4j + LinkML)"
 readme = "README.md"
@@ -15,12 +15,14 @@ dependencies = [
 neo4j = ["neo4j>=5.20"]
 
 [project.scripts]
+florque-memory = "memory_engine.cli:main"
 memory-engine = "memory_engine.cli:main"
 mem = "memory_engine.cli:main"
 memory-install = "memory_engine.installer:main"
 
 [dependency-groups]
 dev = [
+    "mcp>=2.4",
     "neo4j>=5.20",
     "pytest>=8",
 ]
@@ -34,6 +36,10 @@ packages = ["src/memory_engine"]
 
 [tool.hatch.build.targets.wheel.force-include]
 "ontologies" = "memory_engine/ontologies"
+
+# only what the wheel is built from: a working copy can also hold a private .agents memory
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/ontologies", "/tests", "/README.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

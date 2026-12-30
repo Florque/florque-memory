@@ -88,3 +88,25 @@ def test_manifest_rejects_unknown_keys_and_same_ontology(tmp_path):
     same.write_text("name: p\ndomain: workgraph\nwork: workgraph\n", encoding="utf-8")
     with pytest.raises(OntologyError, match="must be different"):
         load_manifest(same)
+
+
+def test_backend_and_path_precedence_with_a_manifest(monkeypatch, tmp_path):
+    from memory_engine.config import graph_exists, load_manifest
+
+    manifest = tmp_path / "project.yaml"
+    manifest.write_text("name: Pay Ments\nbackend: JSON\n", encoding="utf-8")
+    monkeypatch.setenv("MEMORY_DATA_DIR", str(tmp_path))
+    settings = Settings.from_env(project=manifest)
+    assert settings.backend == "json" and settings.db_path is None
+    assert settings.graph_path("Pay Ments") == str(tmp_path / "pay-ments.graph")
+    assert Settings.from_env(project=manifest, db_path="x").backend == "json"  # --db does not drop the backend
+    monkeypatch.setenv("MEMORY_BACKEND", "neo4j")
+    assert Settings.from_env(project=manifest).backend == "neo4j"
+    assert Settings.from_env(project=manifest, backend="ladybug").graph_path("p") == str(tmp_path / "p.lbdb")
+
+    (tmp_path / "p.graph").mkdir()
+    assert not graph_exists(tmp_path / "p.graph", "json") and not graph_exists(":memory:", "json")
+
+    manifest.write_text("name: p\nbackend: sqlite\n", encoding="utf-8")
+    with pytest.raises(OntologyError, match="`backend`.*ladybug, json, neo4j"):
+        load_manifest(manifest)

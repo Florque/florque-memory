@@ -4,13 +4,24 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from ..database.base import META_ID, Edge, EdgeTargets, GraphDriver, Node
-from .casting import CastError, cast_filter, cast_slot, cast_value, is_text_slot
-from .errors import NotFoundError, QueryError, ValidationError
+from .casting import (
+    CastError,
+    cast_count,
+    cast_filter,
+    cast_flag,
+    cast_id,
+    cast_object,
+    cast_slot,
+    cast_value,
+    is_text_slot,
+    show,
+)
+from .errors import MemoryEngineError, NotFoundError, ValidationError, did_you_mean
 from .parser import ClassDef, Ontology, ParentRef, Slot
 
 SYSTEM_PROPERTIES = frozenset({"created_at", "updated_at", "created_by", "updated_by"})
@@ -21,6 +32,12 @@ MAX_DEPTH = 3
 MAX_ROWS = 1000
 DEFAULT_ROWS = 200
 MAX_CHAIN = 100
+SUGGEST_FROM = 2000  # most recent nodes searched for a similar id when one is not found
+
+# string literals and comments, then `$name`: a `$x` inside the former is not a parameter
+_CYPHER_PARAMS = re.compile(
+    r"""'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`[^`]*`|//[^\n]*|/\*.*?\*/|\$(\w+)""", re.DOTALL
+)
 
 EdgeMap = dict[str, EdgeTargets]  # slot name -> [(target id, edge props)]
 
@@ -54,6 +71,22 @@ def _user_props(props: Mapping[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in props.items() if k not in SYSTEM_PROPERTIES}
 
 
+def _argument(name: str, cast: Callable[..., Any], value: Any, *args: Any) -> Any:
+    """Cast one request argument; a bad one is reported under the name the caller used."""
+    try:
+        return cast(value, *args)
+    except CastError as exc:
+        raise ValidationError(f"Invalid `{name}`: {exc}") from None
+
+
+def _settable(cls: ClassDef) -> list[str]:
+    return [name for name in cls.slots if name not in SYSTEM_PROPERTIES]
+
+
+def _missing_target(slot: str, dst: str) -> str:
+    return f"`{slot}` target `{dst}` does not exist"
+
+
 def _label(ontology: Ontology, node: Node) -> str:
     cls = ontology.classes.get(node.cls)
     if cls and cls.discriminator and node.props.get(cls.discriminator):
@@ -63,7 +96,7 @@ def _label(ontology: Ontology, node: Node) -> str:
 
 def _check_link(ontology: Ontology, slot: Slot, link: Link, allowed: list[ParentRef]) -> list[str]:
     if link.target is None:
-        return [f"`{slot.name}` target `{link.dst}` does not exist"]
+        return [_missing_target(slot.name, link.dst)]
     issues = []
     if not any(ontology.matches(link.target.cls, link.target.props, ref) for ref in allowed):
         issues.append(
@@ -157,8 +190,15 @@ class OntologyEngine:
     def _require(self, node_id: str) -> Node:
         node = self._find(node_id)
         if node is None:
-            raise NotFoundError(f"No node with {self.ontology.identifier} `{node_id}`")
+            raise NotFoundError(f"No node with {self.ontology.identifier} `{node_id}`{self._similar_id(node_id)}")
         return node
+
+    def _similar_id(self, node_id: str) -> str:
+        """` (did you mean `x`?)` for an id that does not exist. Only used while reporting an error."""
+        try:
+            return did_you_mean(node_id, [n.id for n in self.db.find_nodes(limit=SUGGEST_FROM)])
+        except MemoryEngineError:
+            return ""  # the original error matters more than the suggestion
 
     def _class_of(self, node: Node) -> ClassDef:
         cls = self.ontology.classes.get(node.cls)
@@ -166,11 +206,19 @@ class OntologyEngine:
             raise ValidationError(f"`{node.id}` has label {node.cls}, which is not in the ontology")
         return cls
 
-    def _edge_slot(self, cls: ClassDef, name: str) -> Slot:
+    def _edge_slot(self, cls: ClassDef, name: Any) -> Slot:
+        edges = [s.name for s in cls.edges]
+        allowed = f"its edges: {', '.join(edges)}" if edges else "it has no edges"
+        if not isinstance(name, str):
+            raise ValidationError(f"Invalid `relation_type`: expected an edge name, got {show(name)}; {allowed}")
         slot = cls.slots.get(name.strip().lower())
-        if slot is None or not slot.is_edge:
-            allowed = ", ".join(s.name for s in cls.edges)
-            raise ValidationError(f"{cls.name} has no edge `{name}`; its edges: {allowed}")
+        if slot is None:
+            raise ValidationError(f"{cls.name} has no edge `{name}`{did_you_mean(name, edges)}; {allowed}")
+        if not slot.is_edge:
+            raise ValidationError(
+                f"`{slot.name}` is a property of {cls.name}, not an edge; change it with update_field "
+                f"(`mem set <id> {slot.name} <value>`). {cls.name} edges: {', '.join(edges) or 'none'}"
+            )
         return slot
 
     def _new_id(self, cls: ClassDef) -> str:
@@ -225,16 +273,21 @@ class OntologyEngine:
         before: tuple[Mapping[str, Any], EdgeMap] | None,
         after: tuple[Mapping[str, Any], EdgeMap],
         new_parents: list[str],
+        refusal: str | None = None,
     ) -> None:
         """Reject the change if it introduces ontology violations. Pre-existing
-        violations unrelated to the change do not block it (`validate` reports them)."""
-        issues = check_node(self.ontology, cls, after[0], self._links(after[1]))
+        violations unrelated to the change do not block it (`validate` reports them).
+        `refusal` is the error message; the default speaks of saving the node."""
+        links = self._links(after[1])
+        issues = check_node(self.ontology, cls, after[0], links)
         if before is not None:
             existing = set(check_node(self.ontology, cls, before[0], self._links(before[1])))
             issues = [i for i in issues if i not in existing]
         issues += self._cycle_issues(node_id, new_parents)
         if issues:
-            raise ValidationError(f"{cls.name} `{node_id}` was not saved: it violates the ontology", issues)
+            missing = {_missing_target(slot, t.dst): t.dst for slot, ts in links.items() for t in ts if t.target is None}
+            issues = [i + self._similar_id(missing[i]) if i in missing else i for i in issues]
+            raise ValidationError(refusal or f"{cls.name} `{node_id}` was not saved: it violates the ontology", issues)
 
     def _parse_targets(self, slot: Slot, value: Any) -> EdgeTargets:
         """Accept `"id"`, `["id", ...]`, `{"id": ..., <edge props>}` or a list of those."""
@@ -245,9 +298,9 @@ class OntologyEngine:
         for item in value if isinstance(value, (list, tuple)) else [value]:
             if isinstance(item, Mapping):
                 item = dict(item)
-                dst = str(item.pop(id_key, "") or "").strip()
-                if not dst:
-                    raise CastError(f"target objects need `{id_key}`")
+                if item.get(id_key) is None:
+                    raise CastError(f"target objects need `{id_key}`, the id string of the target node; got {show(item)}")
+                dst = cast_id(item.pop(id_key))
                 props = {}
                 for key, raw in item.items():
                     prop = slot.edge_properties.get(key)
@@ -256,10 +309,8 @@ class OntologyEngine:
                         raise CastError(f"`{slot.name}` has no edge property `{key}` (allowed: {allowed})")
                     props[key] = cast_value(raw, prop.range, self.ontology.enums)
                 targets[dst] = props
-            elif isinstance(item, (str, int)) and not isinstance(item, bool) and str(item).strip():
-                targets[str(item).strip()] = {}
             else:
-                raise CastError(f'expected a target id or {{"{id_key}": ...}} object, got {item!r}')
+                targets[cast_id(item)] = {}
         return list(targets.items())
 
     def _parse_payload(self, cls: ClassDef, data: Mapping[str, Any]) -> tuple[dict[str, Any], EdgeMap]:
@@ -272,7 +323,10 @@ class OntologyEngine:
                 continue
             slot = cls.slots.get(key)
             if slot is None:
-                issues.append(f"`{key}` is not a slot of {cls.name}; allowed: {', '.join(cls.slots)}")
+                allowed = _settable(cls)
+                issues.append(
+                    f"`{key}` is not a slot of {cls.name}{did_you_mean(key, allowed)}; allowed: {', '.join(allowed)}"
+                )
                 continue
             try:
                 if slot.is_edge:
@@ -321,18 +375,24 @@ class OntologyEngine:
     def remember(self, class_name: str, payload: Mapping[str, Any]) -> dict[str, Any]:
         """Create or update a node, including the edges named in the payload.
 
+        An update needs only `id` and the slots that change; everything else keeps its value.
         Edge slots present in the payload replace that slot's outgoing edges;
         edge slots left out are kept as they are.
         """
         cls = self.ontology.get_class(class_name)
-        data = dict(payload)
+        data = _argument("properties", cast_object, payload)
         id_key = self.ontology.identifier
-        node_id = str(data.pop(id_key, "") or "").strip() or self._new_id(cls)
+        given = data.pop(id_key, None)
+        named = given is not None and given != ""
+        node_id = _argument(id_key, cast_id, given) if named else self._new_id(cls)
         if node_id == META_ID:
             raise ValidationError(f"`{META_ID}` is reserved for the database identity stamp")
         existing = self._find(node_id)
         if existing is not None and existing.cls != cls.name:
-            raise ValidationError(f"`{node_id}` is a {existing.cls}, not a {cls.name}")
+            raise ValidationError(
+                f"`{node_id}` is a {existing.cls}, not a {cls.name}. To update it, use the class {existing.cls}; "
+                f"to create a new {cls.name}, use another id"
+            )
 
         patch, edges = self._parse_payload(cls, data)
         if existing is None and patch.get(STATUS_SLOT) is None and STATUS_SLOT in cls.slots:
@@ -347,13 +407,23 @@ class OntologyEngine:
         before_edges = self._out_edges(node_id) if existing else {}
         after_edges = {**before_edges, **edges}
         new_parents = [dst for dst, _ in edges.get(self.ontology.containment or "", [])]
-        self._guard(
-            cls,
-            node_id,
-            (before_props, before_edges) if existing else None,
-            (after_props, after_edges),
-            new_parents,
-        )
+        try:
+            self._guard(
+                cls,
+                node_id,
+                (before_props, before_edges) if existing else None,
+                (after_props, after_edges),
+                new_parents,
+            )
+        except ValidationError as exc:
+            if existing is None and named and any("is required" in i for i in exc.issues):
+                # often a mistyped id in what was meant as a partial update
+                raise ValidationError(
+                    f"{cls.name} `{node_id}` was not saved: no node has this id yet{self._similar_id(node_id)}, "
+                    f"and a new {cls.name} needs all its required slots",
+                    exc.issues,
+                ) from None
+            raise
 
         create_props: dict[str, Any] = {}
         if self.actor:
@@ -369,12 +439,46 @@ class OntologyEngine:
         )
         return {"created": existing is None, "node": self._dict(self._require(node_id))}
 
+    def update_field(self, node_id: str, field: str, value: Any) -> dict[str, Any]:
+        """Change one property of an existing node; None clears an optional one. The class comes from the
+        stored node. Edge slots are refused: replacing a whole list of targets by accident loses links."""
+        node_id = _argument(self.ontology.identifier, cast_id, node_id)
+        node = self._require(node_id)
+        cls = self._class_of(node)
+        names = [s.name for s in cls.properties if s.name not in SYSTEM_PROPERTIES and not s.identifier]
+        allowed = f"properties you can set: {', '.join(names)}"
+        if not isinstance(field, str):
+            raise ValidationError(f"Invalid `field`: expected a property name, got {show(field)}; {allowed}")
+        name = field.strip()
+        if name not in cls.slots:
+            name = name.lower()
+        slot = cls.slots.get(name)
+        if name in SYSTEM_PROPERTIES or (slot is not None and slot.identifier):
+            raise ValidationError(f"`{name}` cannot be changed; {allowed}")
+        if slot is None:
+            raise ValidationError(f"`{field}` is not a property of {cls.name}{did_you_mean(field, names)}; {allowed}")
+        if slot.is_edge:
+            effect = "adds a target" if slot.multivalued else "replaces the current target"
+            raise ValidationError(
+                f"`{name}` is an edge of {cls.name}, not a property. Use link_entities "
+                f"(`mem link {node_id} {name} <target id>`), which {effect}, or unlink_entities (`mem unlink`) to remove one"
+            )
+        saved = self.remember(cls.name, {self.ontology.identifier: node_id, name: value})["node"]
+        updated = {"id": node_id, "field": name, "previous": node.props.get(name), "value": saved.get(name)}
+        return {"updated": updated, "node": saved}
+
     def link(self, src: str, slot_name: str, dst: str, props: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        src = _argument("from_id", cast_id, src)
+        dst = _argument("to_id", cast_id, dst)
+        props = {} if props is None else _argument("properties", cast_object, props)
         node = self._require(src)
         cls = self._class_of(node)
         slot = self._edge_slot(cls, slot_name)
+        id_key = self.ontology.identifier
+        if id_key in props:  # it would silently replace `to_id`
+            raise ValidationError(f"Invalid `properties`: `{id_key}` is not an edge property; the target goes in `to_id`")
         try:
-            [(dst, edge_props)] = self._parse_targets(slot, {self.ontology.identifier: dst, **(props or {})})
+            [(dst, edge_props)] = self._parse_targets(slot, {id_key: dst, **props})
         except CastError as exc:
             raise ValidationError(f"Invalid `{slot.name}` link", [str(exc)]) from None
 
@@ -383,22 +487,39 @@ class OntologyEngine:
         kept = [t for t in current if t[0] != dst] if slot.multivalued else []
         after = {**before, slot.name: kept + [(dst, edge_props)]}
         new_parents = [dst] if slot.name == self.ontology.containment else []
-        self._guard(cls, src, (node.props, before), (node.props, after), new_parents)
+        refusal = f"The `{slot.name}` edge from `{src}` to `{dst}` was not added: it violates the ontology"
+        self._guard(cls, src, (node.props, before), (node.props, after), new_parents, refusal)
 
         self.db.add_edge(src, slot.rel_type, dst, edge_props, single=not slot.multivalued)
         replaced = [t[0] for t in current if t[0] != dst] if not slot.multivalued else []
         return {"edge": {"from": src, "slot": slot.name, "to": dst, **edge_props}, "replaced": replaced}
 
+    def _no_edge(self, src: str, slot: Slot, dst: str, current: EdgeTargets) -> str:
+        """Why there is nothing to unlink: reversed ids, or what the slot really points to."""
+        message = f"No `{slot.name}` edge from `{src}` to `{dst}`"
+        if self.db.edges(from_ids=[dst], to_ids=[src], rel=slot.rel_type):
+            return f"{message}; it goes the other way, from `{dst}` to `{src}`: swap the ids"
+        if not current:
+            return f"{message}; `{src}` has no `{slot.name}` edges"
+        targets = [t[0] for t in current]
+        more = f" and {len(targets) - 10} more" if len(targets) > 10 else ""
+        return f"{message}; `{src}` points to: {', '.join(targets[:10])}{more}"
+
     def unlink(self, src: str, slot_name: str, dst: str) -> dict[str, Any]:
+        src = _argument("from_id", cast_id, src)
+        dst = _argument("to_id", cast_id, dst)
         node = self._require(src)
         cls = self._class_of(node)
         slot = self._edge_slot(cls, slot_name)
         before = self._out_edges(src)
         current = before.get(slot.name, [])
         if not any(t[0] == dst for t in current):
-            raise NotFoundError(f"No `{slot.name}` edge from `{src}` to `{dst}`")
+            raise NotFoundError(self._no_edge(src, slot, dst, current))
         after = {**before, slot.name: [t for t in current if t[0] != dst]}
-        self._guard(cls, src, (node.props, before), (node.props, after), [])
+        refusal = f"The `{slot.name}` edge from `{src}` to `{dst}` was not removed: {cls.name} `{src}` needs it"
+        if not slot.multivalued:
+            refusal += f". To move it, link `{src}` to the new target instead; that replaces this edge"
+        self._guard(cls, src, (node.props, before), (node.props, after), [], refusal)
         self.db.remove_edge(src, slot.rel_type, dst)
         return {"removed": {"from": src, "slot": slot.name, "to": dst}}
 
@@ -417,23 +538,30 @@ class OntologyEngine:
         the identifier, or created_by/updated_by.
         """
         cls = self.ontology.get_class(class_name, concrete=False)
+        limit = None if limit is None else _argument("limit", cast_count, limit, 1)
+        include_archived = _argument("include_archived", cast_flag, include_archived)
         id_key = self.ontology.identifier
         props: dict[str, Any] = {}
         edges: dict[str, str] = {}
         issues = []
-        for key, value in (filters or {}).items():
+        allowed = [*_settable(cls), "created_by", "updated_by"]
+        for key, value in ({} if filters is None else _argument("filters", cast_object, filters)).items():
             slot = cls.slots.get(key)
-            if key in (id_key, "created_by", "updated_by"):
-                props[key] = str(value)
-            elif slot is None or key in SYSTEM_PROPERTIES:
-                issues.append(f"cannot filter {cls.name} by `{key}`; slots: {', '.join(cls.slots)}")
-            elif slot.is_edge:
-                edges[slot.rel_type] = str(value)
-            else:
-                try:
+            if key not in allowed:
+                issues.append(f"cannot filter {cls.name} by `{key}`{did_you_mean(key, allowed)}; slots: {', '.join(allowed)}")
+                continue
+            if value is None:
+                issues.append(f"`{key}`: null matches nothing; to find nodes without a value use query_graph and IS NULL")
+                continue
+            try:
+                if key in (id_key, "created_by", "updated_by"):
+                    props[key] = cast_id(value)
+                elif slot.is_edge:
+                    edges[slot.rel_type] = cast_id(value)
+                else:
                     props[key] = cast_filter(slot, value, self.ontology.enums)
-                except CastError as exc:
-                    issues.append(f"`{key}`: {exc}")
+            except CastError as exc:
+                issues.append(f"`{key}`: {exc}")
         if issues:
             raise ValidationError("Invalid filter", issues)
         nodes = self.db.find_nodes(
@@ -449,6 +577,9 @@ class OntologyEngine:
         self, text: str, class_name: str | None = None, limit: int | None = 25, include_archived: bool = False
     ) -> list[dict[str, Any]]:
         """Case-insensitive substring search over the identifier and free-text properties."""
+        text = "" if text is None else _argument("text", cast_value, text, "string", {})
+        limit = None if limit is None else _argument("limit", cast_count, limit, 1)
+        include_archived = _argument("include_archived", cast_flag, include_archived)
         if not text.strip():
             raise ValidationError("Search text is empty")
         if class_name:
@@ -468,12 +599,14 @@ class OntologyEngine:
         return [self._dict(n) for n in nodes]
 
     def get(self, node_id: str, depth: int = 1) -> dict[str, Any]:
-        """A node plus everything within `depth` hops, in either direction."""
+        """A node plus everything within `depth` hops (0-3), in either direction."""
+        node_id = _argument(self.ontology.identifier, cast_id, node_id)
+        depth = 1 if depth is None else _argument("depth", cast_count, depth, 0, MAX_DEPTH)
         node = self._require(node_id)
         seen = {node_id}
         frontier = {node_id}
         edges: dict[tuple[str, str, str], Edge] = {}
-        for _ in range(max(0, min(depth, MAX_DEPTH))):
+        for _ in range(depth):
             if not frontier:
                 break
             found = self.db.edges(from_ids=frontier) + self.db.edges(to_ids=frontier)
@@ -494,6 +627,8 @@ class OntologyEngine:
         """What an agent should know before working on `node_id`: its containment chain
         up to the root, its children, and every non-containment link of the node and its
         ancestors (goals served, owners, dependencies, documents and signals about them)."""
+        node_id = _argument(self.ontology.identifier, cast_id, node_id)
+        include_archived = _argument("include_archived", cast_flag, include_archived)
         node = self._require(node_id)
         chain = self._ancestors(node_id)
         chain_ids = [node_id] + [a.id for a in chain]
@@ -539,14 +674,20 @@ class OntologyEngine:
         """Read-only Cypher on this graph, in the backend's own dialect. Requires a read-only driver: the
         database refuses writes, so this is not a parser-based guard. Rows are capped at `limit`;
         `truncated` says whether more existed. Values come back JSON-safe."""
-        if not 1 <= limit <= MAX_ROWS:
-            raise ValidationError(f"`limit` must be between 1 and {MAX_ROWS}")
-        text = cypher.strip().rstrip(";").strip()
+        limit = DEFAULT_ROWS if limit is None else _argument("limit", cast_count, limit, 1, MAX_ROWS)
+        values = {} if params is None else _argument("params", cast_object, params)
+        if not isinstance(cypher, str):
+            raise ValidationError(f"Invalid `cypher`: expected a query string, got {show(cypher)}")
+        text = _argument("cypher", cast_value, cypher, "string", {}).strip().rstrip(";").strip()
         if not text:
             raise ValidationError("The query is empty")
+        missing = sorted({m[1] for m in _CYPHER_PARAMS.finditer(text) if m[1]} - set(values))
+        if missing:  # Ladybug would treat them as NULL and return no rows
+            names = ", ".join(f"${name}" for name in missing)
+            raise ValidationError(f"The query uses {names} but no value was given; pass it in `params` (CLI: --param name=value)")
         if not re.search(r"\bLIMIT\b", text, re.IGNORECASE):
             text = f"{text}\nLIMIT {limit + 1}"  # on its own line, so a trailing comment cannot swallow it
-        columns, rows = self.db.read_query(text, dict(params or {}))
+        columns, rows = self.db.read_query(text, values)
         return {
             "backend": self.db.backend,
             "columns": columns,

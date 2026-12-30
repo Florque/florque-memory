@@ -187,7 +187,7 @@ def _add_bridge(classes: dict[str, ClassDef], domain: Ontology, bridge: Bridge, 
 
 def work_only_project(name: str, work: Ontology) -> Ontology:
     """A project without a domain: the work ontology under the project's name. It records the same
-    module stamp as a merged project, so a domain can be added to it later."""
+    module stamp as a merged project, so a domain can be added to it later (project_update.py)."""
     return replace(
         work,
         name=name,

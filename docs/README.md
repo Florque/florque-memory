@@ -22,11 +22,15 @@ main components work.
 | [Project merge](components/project.md) | `core/project.py` | Merges a work and a domain ontology into one graph |
 | [Engine](components/engine.md) | `core/engine.py` | Validated writes, links, reads, context and graph checks |
 | [Schema](components/schema.md) | `core/schema.py` | Ontology to node and relationship tables |
-| [Drivers](components/drivers.md) | `database/` | Storage interface, Ladybug and Neo4j implementations |
+| [Drivers](components/drivers.md) | `database/` | Storage interface; Ladybug, JSON and Neo4j implementations |
+| [Snapshots](components/transfer.md) | `core/transfer.py` | JSONL export and import of a whole graph, across backends |
+| [Push to a remote](components/remote.md) | `remote.py`, `core/compat.py` | `mem push`, ontology compatibility, and the proposed server contract |
 | [Skill generation](components/skill.md) | `core/skill.py` | SKILL.md, references and the pinned `scripts/mem` wrapper |
 | [Guide and casting](components/guide-and-casting.md) | `core/guide.py`, `core/casting.py` | Agent-facing ontology guide; loose input to typed values |
 | [Agent tools](components/tools.md) | `tools.py` | JSON tool registry for agent frameworks |
+| [MCP server](components/mcp.md) | `mcp_server.py`, `cursor.py` | The same tools for MCP clients, and the Cursor setup |
 | [CLI](components/cli.md) | `cli.py` | The `mem` / `memory-engine` command line |
+| [Project update](components/project-update.md) | `project_update.py` | Checked ontology changes for an installed project |
 | [Scripts](components/scripts.md) | `install.sh`, `scripts/` | The interactive project installer and the Ladybug Explorer viewer |
 | [Errors](components/errors.md) | `core/errors.py` | Error types, codes and exit codes |
 
