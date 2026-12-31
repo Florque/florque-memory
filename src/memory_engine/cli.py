@@ -1,9 +1,12 @@
 """`memory-engine` / `mem` command line. Every command prints one JSON envelope
-(`{"status": "success" | "error", ...}`) except `describe --format md`.
-Exit codes: 0 success, 1 rejected request, 2 database unreachable, busy or failing."""
+(`{"status": "success" | "error", ...}`) except `describe --format md` and `export` without --out, which print
+the document itself, and `mcp`, which speaks the MCP protocol.
+Exit codes: 0 success, 1 rejected request (including command line mistakes), 2 the database or remote is unreachable,
+busy or failing, or memory-engine itself failed: changing the request will not help."""
 
 from __future__ import annotations
 
+import copy
 import functools
 import json
 import logging
@@ -14,16 +17,21 @@ from typing import Any
 
 import click
 
-from .config import BACKENDS, Settings, data_dir, default_db_path, resolve_ontology
+from .config import BACKENDS, DIST_NAME, Settings, data_dir, graph_exists, resolve_ontology
 from .core.engine import OntologyEngine
-from .core.errors import DatabaseError, MemoryEngineError
+from .core.errors import DatabaseError, MemoryEngineError, RemoteUnavailableError
 from .core.guide import describe_json, render_markdown
 from .core.identity import identity_of
+from .core.jsonio import write_atomic
 from .core.parser import Ontology, load_ontology
 from .core.project import load_project
 from .core.skill import build_project_skill, build_skill, skill_name
+from .core.transfer import create_snapshot, dump_snapshot, import_snapshot, parse_snapshot, validate_snapshot
 from .database import GraphDriver, open_driver
-from .tools import TOOLS, error_envelope
+from .installer import main as install_command
+from .remote import DEFAULT_TIMEOUT, URL_VARIABLE, Remote, push
+from .project_update import find_project, update_project
+from .tools import TOOLS, error_envelope, exception_envelope, unknown_tool
 
 
 class Runtime:
@@ -56,9 +64,16 @@ class Runtime:
             self._driver = open_driver(self.settings, self.ontology, read_only=self.read_only)
         return OntologyEngine(self.ontology, self._driver, actor=self.settings.actor)
 
+    def fresh(self) -> Runtime:
+        """Same settings, nothing loaded or open: the MCP server uses one per tool call."""
+        new = copy.copy(self)
+        new._ontology = new._driver = None
+        return new
+
     def close(self) -> None:
         if self._driver is not None:
             self._driver.close()
+            self._driver = None
 
 
 def _json_default(value: Any) -> Any:
@@ -67,8 +82,17 @@ def _json_default(value: Any) -> Any:
     return str(value)
 
 
+def _print(payload: dict[str, Any], err: bool = False) -> None:
+    text = json.dumps(payload, indent=2, ensure_ascii=False, default=_json_default)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:  # an error message quoting text that is not valid Unicode
+        text = json.dumps(payload, indent=2, default=_json_default)
+    click.echo(text, err=err)
+
+
 def _emit(payload: dict[str, Any], code: int = 0) -> None:
-    click.echo(json.dumps(payload, indent=2, ensure_ascii=False, default=_json_default))
+    _print(payload)
     if code:
         click.get_current_context().exit(code)
 
@@ -81,15 +105,64 @@ def _command(fn):
     def wrapper(rt: Runtime, *args: Any, **kwargs: Any) -> None:
         try:
             result = fn(rt, *args, **kwargs)
-        except DatabaseError as exc:  # unavailable, busy (locked file) or failing
-            _emit(error_envelope(exc.code, exc.message, exc.issues), 2)
+        except (DatabaseError, RemoteUnavailableError) as exc:  # unavailable, busy (locked file) or failing
+            _emit(exception_envelope(exc), 2)
         except MemoryEngineError as exc:
-            _emit(error_envelope(exc.code, exc.message, exc.issues), 1)
+            _emit(exception_envelope(exc), 1)
         else:
             if result is not None:
                 _emit({"status": "success", **result})
 
     return wrapper
+
+
+class EnvelopeGroup(click.Group):
+    """Top-level group that reports command line mistakes and unexpected failures as the JSON envelope.
+    `install` talks to a person, so its errors stay plain text."""
+
+    running: str | None = None
+
+    def resolve_command(self, ctx: click.Context, args: list[str]):
+        resolved = super().resolve_command(ctx, args)
+        self.running = resolved[0]
+        return resolved
+
+    def main(self, *args: Any, standalone_mode: bool = True, **kwargs: Any) -> Any:
+        if not standalone_mode:
+            return super().main(*args, standalone_mode=False, **kwargs)
+        self.running = None
+        try:
+            code = super().main(*args, standalone_mode=False, **kwargs)
+        except click.ClickException as exc:
+            if self.running == "install" or type(exc).__name__ == "NoArgsIsHelpError":  # bare `mem`: show the help
+                exc.show()
+                sys.exit(exc.exit_code)
+            envelope = error_envelope("usage_error", exc.format_message())
+            if (ctx := getattr(exc, "ctx", None)) is not None:
+                envelope["usage"] = " ".join(ctx.get_usage().split()).removeprefix("Usage: ")
+                envelope["help"] = f"{ctx.command_path} --help"
+            _print(envelope, err=self.running == "mcp")  # its stdout carries protocol messages only
+            code = 1
+        except click.Abort:
+            click.echo("Aborted!", err=True)
+            code = 1
+        except Exception as exc:  # noqa: BLE001 - a bug is reported as one, never as a traceback
+            _print(exception_envelope(exc), err=self.running == "mcp")
+            code = 2
+        sys.exit(code if isinstance(code, int) else 0)
+
+
+def _parse_value(key: str, raw: str) -> Any:
+    """JSON for a value that starts with `[` or `{` or is `null`; anything else is text, cast by the engine."""
+    if raw.strip().startswith(("[", "{")) or raw.strip() == "null":
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise click.UsageError(
+                f"{key}: a value starting with [ or {{ is read as JSON, and this is not valid JSON ({exc}). "
+                "For plain text use -j with a JSON object, or `mem set --text`"
+            ) from None
+    return raw
 
 
 def _parse_pairs(pairs: tuple[str, ...]) -> dict[str, Any]:
@@ -98,14 +171,9 @@ def _parse_pairs(pairs: tuple[str, ...]) -> dict[str, Any]:
     for pair in pairs:
         key, sep, raw = pair.partition("=")
         if not sep or not key.strip():
-            raise click.BadParameter(f"expected key=value, got {pair!r}")
-        value: Any = raw
-        if raw.strip().startswith(("[", "{")) or raw.strip() == "null":
-            try:
-                value = json.loads(raw)
-            except json.JSONDecodeError as exc:
-                raise click.BadParameter(f"{key}: invalid JSON ({exc})") from None
+            raise click.UsageError(f"expected key=value, got {pair!r}")
         key = key.strip()
+        value = _parse_value(key, raw)
         if key in result:
             existing = result[key]
             result[key] = (existing if isinstance(existing, list) else [existing]) + [value]
@@ -122,9 +190,9 @@ def _parse_json(raw: str | None) -> dict[str, Any]:
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise click.BadParameter(f"invalid JSON: {exc}") from None
+        raise click.UsageError(f"the payload is not valid JSON: {exc}. Put it in single quotes, or pass - to read stdin") from None
     if not isinstance(data, dict):
-        raise click.BadParameter("JSON payload must be an object")
+        raise click.UsageError('the payload must be a JSON object such as {"title": "..."}')
     return data
 
 
@@ -132,7 +200,7 @@ def _run(rt: Runtime, tool: str, args: dict[str, Any]) -> dict[str, Any]:
     return TOOLS[tool].run(rt.engine, args)
 
 
-@click.group(context_settings={"help_option_names": ["-h", "--help"]})
+@click.group(cls=EnvelopeGroup, context_settings={"help_option_names": ["-h", "--help"]})
 @click.option(
     "--ontology",
     help="LinkML ontology file or bundled ontology name (default: $MEMORY_ONTOLOGY or `workgraph`).",
@@ -144,27 +212,34 @@ def _run(rt: Runtime, tool: str, args: dict[str, Any]) -> dict[str, Any]:
 @click.option(
     "--db",
     "db_path",
-    type=click.Path(dir_okay=False),
-    help="Ladybug database file (default: $MEMORY_DB_PATH, else <data dir>/<ontology name>.lbdb).",
+    type=click.Path(),
+    help="Ladybug file or JSON graph folder (default: $MEMORY_DB_PATH, else <data dir>/<name>.lbdb or .graph).",
 )
 @click.option(
     "--backend",
     type=click.Choice(BACKENDS),
-    help="Graph backend (default: $MEMORY_BACKEND or ladybug).",
+    help="Graph backend (default: $MEMORY_BACKEND, the manifest's `backend`, or ladybug).",
 )
-@click.version_option(package_name="memory-engine")
+@click.version_option(package_name=DIST_NAME)
 @click.pass_context
 def main(
     ctx: click.Context, ontology: str | None, project: str | None, db_path: str | None, backend: str | None
 ) -> None:
     """Ontology-governed graph memory for coding agents."""
+    if ctx.invoked_subcommand == "install":  # sets a memory up, so it must not need a working one
+        return
+    if ctx.invoked_subcommand == "project":  # works on an installed project, not on the pinned copy in its skill
+        if ontology or project or db_path or backend:
+            raise click.UsageError("`project` commands take --dir FOLDER instead of the global options")
+        return
     logging.getLogger("neo4j").setLevel(logging.ERROR)  # keep stderr clean; errors go in the envelope
     try:
         rt = Runtime(ontology, db_path, backend, project)
     except ValueError as exc:  # e.g. an unknown MEMORY_BACKEND or --ontology with --project
-        raise click.UsageError(str(exc)) from None
+        _print(error_envelope("configuration_error", str(exc)), err=ctx.invoked_subcommand == "mcp")
+        ctx.exit(2)
     except MemoryEngineError as exc:  # e.g. an unknown ontology name
-        click.echo(json.dumps(error_envelope(exc.code, exc.message, exc.issues), indent=2))
+        _print(exception_envelope(exc), err=ctx.invoked_subcommand == "mcp")
         ctx.exit(1)
     ctx.obj = rt
     ctx.call_on_close(rt.close)
@@ -173,8 +248,13 @@ def main(
 @main.command()
 @_command
 def init(rt: Runtime) -> dict[str, Any]:
-    """Create the tables (Ladybug) or constraints and indexes (Neo4j) for the ontology (idempotent)."""
-    return rt.engine.init()
+    """Create this ontology's database: tables (Ladybug), a folder (JSON) or constraints and indexes
+    (Neo4j), and the identity stamp. Idempotent; writes no items and keeps existing ones."""
+    location: dict[str, Any] = {}
+    if rt.settings.backend != "neo4j":  # a server has no file to report
+        path = rt.settings.graph_path(rt.ontology.name)
+        location = {"path": path, "created": path != ":memory:" and not graph_exists(path, rt.settings.backend)}
+    return {"backend": rt.settings.backend, **location, **rt.engine.init()}
 
 
 @main.command()
@@ -195,9 +275,27 @@ def describe(rt: Runtime, class_name: str | None, fmt: str) -> dict[str, Any] | 
 @click.option("--prop", "-p", "pairs", multiple=True, help="key=value; repeat a key for a list. Overrides --json.")
 @_command
 def remember(rt: Runtime, class_name: str, raw_json: str | None, pairs: tuple[str, ...]) -> dict[str, Any]:
-    """Create or update a node (upsert by id) with its properties and edges."""
+    """Create or update a node (upsert by id) with its properties and edges.
+
+    An update needs only the id and what changes: remember WorkItem -p id=task-login -p title="New title".
+    To change one property without naming the class, use `set`."""
     payload = {**_parse_json(raw_json), **_parse_pairs(pairs)}
     return _run(rt, "remember_entity", {"entity_type": class_name, "properties": payload})
+
+
+# unknown options are ignored so that a value like -5 is a value
+@main.command("set", context_settings={"ignore_unknown_options": True})
+@click.argument("node_id", metavar="ID")
+@click.argument("field")
+@click.argument("value")
+@click.option("--text", "literal", is_flag=True, help="Take VALUE as plain text, even if it looks like JSON or null.")
+@_command
+def set_cmd(rt: Runtime, node_id: str, field: str, value: str, literal: bool) -> dict[str, Any]:
+    """Change one property of a node: set ID FIELD VALUE. The rest of the node is kept.
+
+    VALUE null clears an optional property; a list is JSON. Edges are changed with `link` and `unlink`."""
+    parsed = value if literal else _parse_value(field, value)
+    return _run(rt, "update_field", {"id": node_id, "field": field, "value": parsed})
 
 
 @main.command()
@@ -272,12 +370,16 @@ def validate(rt: Runtime) -> dict[str, Any]:
 
 
 @main.command()
-@click.argument("tool", type=click.Choice(sorted(TOOLS)))
+@click.argument("tool")
 @click.argument("arguments", required=False)
 @_command
-def call(rt: Runtime, tool: str, arguments: str | None) -> dict[str, Any]:
-    """Invoke a tool by name with a JSON ARGUMENTS object (or - for stdin)."""
+def call(rt: Runtime, tool: str, arguments: str | None) -> dict[str, Any] | None:
+    """Invoke a tool by name (see `tools`) with a JSON ARGUMENTS object (or - for stdin)."""
+    if tool not in TOOLS:
+        return _emit(unknown_tool(tool), 1)
     rt.read_only = TOOLS[tool].read_only
+    if not TOOLS[tool].needs_db:
+        return TOOLS[tool].run(OntologyEngine(rt.ontology, None), _parse_json(arguments))
     return _run(rt, tool, _parse_json(arguments))
 
 
@@ -295,10 +397,10 @@ def query_cmd(rt: Runtime, cypher: str, params: tuple[str, ...], limit: int) -> 
 @main.command("db-path")
 @_command
 def db_path_cmd(rt: Runtime) -> dict[str, Any]:
-    """Show the database file this ontology uses (and the Ladybug version), without opening it."""
+    """Show the database file or folder this ontology uses (and the Ladybug version), without opening it."""
     from importlib.metadata import PackageNotFoundError, version
 
-    path = rt.settings.db_path or str(default_db_path(rt.ontology.name))
+    path = rt.settings.graph_path(rt.ontology.name)
     try:
         ladybug_version = version("ladybug")
     except PackageNotFoundError:
@@ -307,25 +409,65 @@ def db_path_cmd(rt: Runtime) -> dict[str, Any]:
         "ontology": rt.ontology.name,
         "backend": rt.settings.backend,
         "path": path,
-        "exists": path != ":memory:" and Path(path).exists(),
+        "exists": graph_exists(path, rt.settings.backend),
         "ladybug_version": ladybug_version,
         "identity": identity_of(rt.ontology),  # what this ontology stamps; the stored stamp is checked on open
     }
 
 
-@main.command("init")
+@main.command("export")
+@click.option("--format", "fmt", type=click.Choice(["jsonl"]), default="jsonl", show_default=True)
+@click.option("--out", type=click.Path(dir_okay=False), help="Write to this file instead of stdout.")
 @_command
-def init_cmd(rt: Runtime) -> dict[str, Any]:
-    """Create this ontology's database (schema and identity stamp) if it does not exist yet. Writes no items."""
-    path = rt.settings.db_path or str(default_db_path(rt.ontology.name))
-    existed = path == ":memory:" or Path(path).exists()
-    rt.engine  # opening the read-write driver creates the file and stamps it
-    return {
-        "ontology": rt.ontology.name,
-        "backend": rt.settings.backend,
-        "path": path,
-        "created": not existed,
-    }
+def export_cmd(rt: Runtime, fmt: str, out: str | None) -> dict[str, Any] | None:
+    """Export the whole graph as a portable snapshot. Without --out the snapshot itself goes to stdout."""
+    rt.read_only = True
+    snapshot = create_snapshot(rt.engine.db, rt.ontology)
+    data = dump_snapshot(snapshot).encode("utf-8")
+    if out is None:
+        sys.stdout.buffer.write(data)  # exact bytes: no newline translation, no envelope
+        return None
+    try:
+        write_atomic(Path(out).absolute(), data)
+    except OSError as exc:
+        raise MemoryEngineError(f"Cannot write {out}: {exc}") from exc
+    return {"path": str(Path(out).absolute()), "format": fmt, "identity": snapshot.identity, **snapshot.counts}
+
+
+@main.command("import")
+@click.argument("file", type=click.Path(exists=True, dir_okay=False, allow_dash=True), metavar="FILE")
+@click.option("--merge", is_flag=True, help="Allow a graph that has nodes: same ids are replaced, others are kept.")
+@_command
+def import_cmd(rt: Runtime, file: str, merge: bool) -> dict[str, Any]:
+    """Import a snapshot made by `export` (- reads stdin). It is checked completely before anything is written."""
+    try:
+        data = sys.stdin.buffer.read() if file == "-" else Path(file).read_bytes()
+    except OSError as exc:
+        raise MemoryEngineError(f"Cannot read {file}: {exc}") from exc
+    snapshot = parse_snapshot(data)
+    validate_snapshot(snapshot, rt.ontology)  # before rt.engine, which creates a missing database
+    return import_snapshot(rt.engine.db, rt.ontology, snapshot, merge=merge)
+
+
+@main.command("push")
+@click.option("--remote", "url", metavar="URL", help=f"URL of the remote project (default: ${URL_VARIABLE}).")
+@click.option("--merge", is_flag=True, help="Allow a remote that has nodes: same ids are replaced, others are kept.")
+@click.option("--dry-run", is_flag=True, help="Check everything and show what would be sent; upload nothing.")
+@click.option("--timeout", default=DEFAULT_TIMEOUT, show_default=True, type=click.FloatRange(0.1, 3600),
+              help="Seconds to wait for each answer.")
+@_command
+def push_cmd(rt: Runtime, url: str | None, merge: bool, dry_run: bool, timeout: float) -> dict[str, Any]:
+    """Copy the whole graph to a remote project. The local graph is only read and stays in use.
+
+    Archived nodes and created_by/updated_by are sent too. The access token is read from $MEMORY_REMOTE_TOKEN."""
+    try:
+        remote = Remote.from_env(url, timeout)
+    except ValueError as exc:
+        raise click.UsageError(str(exc)) from None
+    rt.read_only = True
+    snapshot = create_snapshot(rt.engine.db, rt.ontology)
+    rt.close()  # do not hold the file lock while talking to the network
+    return push(snapshot, rt.ontology, remote, merge=merge, dry_run=dry_run)
 
 
 @main.group()
@@ -364,6 +506,39 @@ def skill_build_project(rt: Runtime, manifest: str, out: str | None) -> dict[str
     }
 
 
+@main.group("project")
+def project_group() -> None:
+    """Manage a memory that was set up with `install`."""
+
+
+@project_group.command("update")
+@click.option("--dir", "folder", type=click.Path(file_okay=False), metavar="FOLDER",
+              help="Project folder (default: the project of this skill, else the current folder or one above it).")
+@click.option("--work", metavar="ONTOLOGY", help="Use another file or bundled name for the work ontology.")
+@click.option("--domain", metavar="ONTOLOGY", help="Add a domain, or use another file for the same domain.")
+@click.option("--domain-prefix", metavar="PREFIX", help="Prefix for an added domain (default: dom).")
+@click.option("--bridges", metavar="BRIDGES", help="Bridges between work and domain: file, bundled name, or none.")
+@click.option("--dry-run", is_flag=True, help="Check and report; change nothing.")
+@_command
+def project_update(_: None, folder: str | None, dry_run: bool, **refs: str | None) -> dict[str, Any]:
+    """Apply changed ontologies to an installed project and regenerate its skill and agent files.
+
+    Without options it reads the ontology files named in the project's manifest again. Entries are always
+    kept: a change that existing entries do not fit is refused, and everything stays as it was."""
+    return update_project(find_project(folder), dry_run=dry_run, **refs)
+
+
+@main.command()
+@click.pass_obj
+def mcp(rt: Runtime) -> None:
+    """Serve the agent tools to an MCP client over stdio, until the client disconnects."""
+    from .mcp_server import run
+
+    if rt.settings.db_path == ":memory:":
+        raise click.UsageError("`mcp` opens the database for each call, so it needs a database file, not :memory:")
+    run(rt.fresh)
+
+
 @main.command()
 def tools() -> None:
     """List tools and their arguments as JSON (for agent frameworks)."""
@@ -371,6 +546,9 @@ def tools() -> None:
         "status": "success",
         "tools": [{"name": t.name, "description": t.description, "params": t.params} for t in TOOLS.values()],
     })
+
+
+main.add_command(install_command, "install")
 
 
 if __name__ == "__main__":

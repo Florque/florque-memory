@@ -1,18 +1,21 @@
 """The GraphDriver contract, run against every backend so they stay interchangeable:
-the in-memory fake, embedded Ladybug (always) and Neo4j (skipped when unreachable)."""
+the in-memory fake, embedded Ladybug and JSON (always) and Neo4j (skipped when unreachable)."""
 
 import uuid
+from datetime import UTC, date, datetime
 
 import pytest
 from fakes import InMemoryDriver
 
 from memory_engine.config import Settings
-from memory_engine.core.errors import NotFoundError
+from memory_engine.core.errors import NotFoundError, ValidationError
 from memory_engine.core.schema import schema_for
+from memory_engine.database.base import Edge, Node
+from memory_engine.database.json_driver import JsonDriver
 from memory_engine.database.ladybug_driver import LadybugDriver
 
 
-@pytest.fixture(params=["memory", "ladybug", "neo4j"])
+@pytest.fixture(params=["memory", "ladybug", "json", "neo4j"])
 def db(request, ontology, tmp_path):
     """(driver, id prefix). Neo4j shares one database, so its nodes get a unique prefix and are removed after."""
     prefix = ""
@@ -20,6 +23,8 @@ def db(request, ontology, tmp_path):
         drv = InMemoryDriver(ontology.identifier)
     elif request.param == "ladybug":
         drv = LadybugDriver(tmp_path / "contract.lbdb", ontology.identifier)
+    elif request.param == "json":
+        drv = JsonDriver(tmp_path / "contract.graph", ontology.identifier)
     else:
         neo4j_driver = pytest.importorskip("memory_engine.database.neo4j_driver")
         s = Settings.from_env()
@@ -163,3 +168,36 @@ def test_identity_stamp_round_trip(db):
     stamp["domain_prefix"] = "area"
     db.write_meta(name, stamp)
     assert db.read_meta(name)["domain_prefix"] == "area"
+
+
+def test_load_graph_stores_values_as_given(db):
+    drv, p = db
+    seed(drv, p)
+    old = datetime(2020, 1, 2, 3, 4, 5, 678901, tzinfo=UTC)
+    stamps = {"created_at": old, "updated_at": old}
+    goal = {"id": f"{p}g", "title": "G", "summary": "s", "level": "objective", "due": date(2027, 3, 31), **stamps}
+    task = {"id": f"{p}task", "title": "Replaced", "summary": "s", "kind": "task", **stamps}
+    drv.load_graph(
+        [Node(f"{p}g", "Goal", goal), Node(f"{p}task", "WorkItem", task)],
+        [Edge(f"{p}g", "PART_OF", f"{p}project", dict(stamps)), Edge(f"{p}task", "SERVES", f"{p}g", {})],
+    )
+    nodes = drv.get_nodes([f"{p}g", f"{p}task", f"{p}project"])
+    assert nodes[f"{p}g"].props == goal and type(nodes[f"{p}g"].props["due"]) is date
+    assert nodes[f"{p}task"].props == task  # replaced completely: `status` and `created_by` are gone
+    assert nodes[f"{p}project"].props["status"] == "active"  # not in the load: kept
+    assert [(e.rel, e.dst, e.props) for e in drv.edges(from_ids=[f"{p}task"])] == [("SERVES", f"{p}g", {})]
+    assert [(e.dst, e.props) for e in drv.edges(from_ids=[f"{p}g"])] == [(f"{p}project", stamps)]
+
+    drv.load_graph([Node(f"{p}g", "Goal", goal)], [])
+    assert [e.src for e in drv.edges(to_ids=[f"{p}g"])] == [f"{p}task"]  # incoming edges survive a replace
+
+
+def test_load_graph_is_all_or_nothing(db):
+    drv, p = db
+    seed(drv, p)
+    new = Node(f"{p}new", "Project", {"id": f"{p}new", "title": "t", "summary": "s"})
+    with pytest.raises(NotFoundError):
+        drv.load_graph([new], [Edge(f"{p}new", "PART_OF", f"{p}nobody", {})])
+    with pytest.raises(ValidationError):
+        drv.load_graph([new, Node(f"{p}task", "Goal", {"id": f"{p}task", "title": "t"})], [])
+    assert drv.get_nodes([f"{p}new"]) == {} and drv.get_nodes([f"{p}task"])[f"{p}task"].cls == "WorkItem"

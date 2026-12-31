@@ -107,7 +107,7 @@ conversation.
 
 You need a Mac or Linux computer, a terminal, [git](https://git-scm.com/), and
 [uv](https://docs.astral.sh/uv/) (a free tool that installs Python programs). You also need at least one
-supported agent: Claude Code, Codex or Pi.
+supported agent: Claude Code, Codex, Pi or Cursor.
 
 1. Download florque-memory:
 
@@ -133,23 +133,29 @@ supported agent: Claude Code, Codex or Pi.
    | Domain ontology | *Choice 2.* The rulebook for your subject: `architecture`, `family_tree`, or your own file |
    | Domain prefix | *Choice 2.* A short label that keeps domain names apart from work names. Keep `dom` |
    | Bridges | *Choice 2.* The file that connects work and domain, or `none` |
-   | Agents | Which of `claude`, `codex` and `pi` you use |
-   | Database file | Where the graph is stored. The suggested place is fine |
+   | Agents | Which of `claude`, `codex`, `pi` and `cursor` you use |
+   | Storage | `ladybug`: one file on your computer. `json`: a folder of text files you can commit and share |
+   | Database | Where the graph is stored. The suggested place is fine |
 
    Questions marked with a choice appear only if you pick it.
 
 4. Check the summary and confirm. Then start a **new** agent session in your project folder, so the agent
    picks up the skill.
 
+To install without questions, for example from a script, give the answers as options and add `--yes`. See
+[Install from a script](#install-from-a-script).
+
 Good to know:
 
-- **Decide what to keep before you start filling the memory.** Adding a domain, or adding work to a
-  single-ontology memory, is not supported yet: the existing database refuses to open, to protect its contents.
-- **Back up your memory.** It is one file, `.agents/memory/<name>.lbdb` in your project. The installer tells git
-  to ignore it, so pushing your project does **not** save a copy. Copy the file while no agent is using it.
+- **Decide what to keep before you start filling the memory.** A domain can be
+  [added later](#change-the-ontology-later), but not replaced or removed, and work cannot be added to a
+  single-ontology memory.
+- **Back up your memory.** With `ladybug` storage it is one file, `.agents/memory/<name>.lbdb` in your project. The
+  installer tells git to ignore it, so pushing your project does **not** save a copy. Copy the file while no agent is
+  using it. To keep the memory in git instead, choose `json`; see [Share a memory with git](#share-a-memory-with-git).
 - **Don't move or delete the downloaded `florque-memory` folder.** The installed tool runs from it.
-- **Changed an ontology or a bridges file?** Run `./install.sh` again with the same answers. Your stored entries
-  are kept.
+- **Changed an ontology or a bridges file?** Apply it with `mem project update`; see
+  [Change the ontology later](#change-the-ontology-later). Your stored entries are kept.
 
 [What the installer creates](#what-the-installer-creates) lists every file.
 
@@ -306,7 +312,7 @@ moment, so run the command again to see newer entries. More options are in
 ## For developers
 
 From here on, the README assumes you are comfortable with a command line and YAML. The Python package and main
-command are named `memory-engine`; `mem` is a short alias.
+command are named `memory-engine`; `mem` is a short alias. The distribution is named `florque-memory`.
 
 - [Documentation index](docs/README.md): every component, with its code and purpose.
 - [Writing ontologies](docs/guides/writing-ontologies.md): domain ontologies, bridges files, and what the engine checks.
@@ -321,17 +327,75 @@ optionally in [Neo4j](#neo4j-backend).
 
 ```
 <project>/.agents/
-  .gitignore                excludes the three folders below
+  .gitignore                excludes the three folders below (with JSON storage, memory/ is not excluded)
   venv/                     the memory-engine CLI, for this project only
   memory/project.yaml       the project manifest
-  memory/<name>.lbdb        the database, created on first use (unless you chose another path)
+  memory/<name>.lbdb        the database (unless you chose another path); <name>.graph/ with JSON storage
   skills/<name>-memory/     the generated skill
 <project>/.claude/skills/<name>-memory   relative link to the skill, for Claude Code
+<project>/.cursor/                       a rule and an MCP server entry, for Cursor
 ```
 
-Codex and Pi read `.agents/skills/` directly. Claude Code reads `.claude/skills/`, so it gets a link. The skill's
+Codex, Pi and Cursor read `.agents/skills/` directly. Claude Code reads `.claude/skills/`, so it gets a link. The skill's
 `scripts/mem` wrapper runs the project's own CLI against the project's database, whatever is installed globally.
-The CLI is an editable install of your clone. Details: [Scripts](docs/components/scripts.md).
+From a clone, the CLI is an editable install of that clone. Details: [Scripts](docs/components/scripts.md).
+
+### Install from a script
+
+Each question has an option: `--dir`, `--name`, `--work`, `--domain`, `--domain-prefix`, `--bridges`, `--agents`,
+`--storage` and `--db`. A given option skips its question. With `--yes` nothing is asked: the rest take their
+defaults, and a missing or invalid value is an error with a non-zero exit code. In a project that already has a
+memory the defaults are its current settings, so `--dir FOLDER --yes` only refreshes it.
+
+```sh
+./install.sh --dir ~/my-project --domain architecture --agents claude,codex --yes
+```
+
+**Not available yet:** the commands below need the `florque-memory` release on PyPI, which is not published. They
+will install the same toolkit without a clone, pinned to one version:
+
+```sh
+uvx florque-memory install
+curl -LsSf https://raw.githubusercontent.com/Florque/florque-memory/main/install.sh | sh
+curl -LsSf https://raw.githubusercontent.com/Florque/florque-memory/main/install.sh | sh -s -- --dir ~/my-project --yes
+```
+
+Until then, a locally built wheel does the same:
+
+```sh
+uv build
+export FLORQUE_MEMORY_SOURCE="$PWD/dist/florque_memory-0.1.0-py3-none-any.whl"
+uvx --from "$FLORQUE_MEMORY_SOURCE" florque-memory install --dir ~/my-project --yes
+```
+
+### Change the ontology later
+
+The skill holds copies of the ontologies, so editing a source file has no effect until you apply it:
+
+```sh
+cd ~/my-project
+mem=.agents/skills/<name>-memory/scripts/mem
+$mem project update --dry-run               # check the edited files against every stored entry; changes nothing
+$mem project update                         # apply, and regenerate the skill, its links and the Cursor files
+$mem project update --domain architecture   # add a domain to a project without one, with its bridges
+$mem project update --work my-work.yaml     # switch to your own version of the same ontology
+```
+
+Entries are never changed or deleted. If some would not fit the new ontology (a class, value or slot they use is
+gone, or a new slot is required), the update is refused with the list of them, and everything keeps working as
+before. To require a new slot, add it as optional, fill it in, then make it required. To edit a bundled ontology,
+copy the skill's `references/work.yaml` or `domain.yaml` into your project and pass it once with `--work` or
+`--domain`. Details: [Project update](docs/components/project-update.md).
+
+### Share a memory with git
+
+Install with `--storage json` and commit `.agents/`: the graph, the manifest and a `.gitignore` for the rest. Keep
+your own ontology files inside the project too. After cloning, each person runs `./install.sh --dir FOLDER --yes`,
+which reuses the committed graph. After pulling a changed ontology, run `mem project update`.
+
+To change the storage of an existing memory: `mem export --out memory.jsonl`, move the old database away, install
+again with the other `--storage`, then `mem import memory.jsonl`. The installer refuses to switch while the old
+database is still in place.
 
 ### Project manifest
 
@@ -346,6 +410,7 @@ domain: architecture              # optional; without it the project is work-onl
 bridges: workgraph-architecture   # optional, needs a domain; a bundled name or a file
 domain_prefix: dom                # optional, default dom
 db: ./memory/payments.lbdb        # optional, relative to this file (default: the data dir)
+backend: ladybug                  # optional; json keeps the graph as files you can commit
 ```
 
 ```sh
@@ -385,7 +450,7 @@ load, build a skill and accept its own generated examples on Ladybug.
 
 - **Identity.** Each file records which ontology or project it was created for. Opening it with a different
   domain, a different `domain_prefix`, or a different kind of memory is refused with `ontology_mismatch`, and
-  nothing is written. This includes adding a domain to a work-only project. See
+  nothing is written. Only `mem project update` can add a domain to a work-only project. See
   [Database identity](docs/guides/database-identity.md).
 - **Server / container.** Set `MEMORY_DATA_DIR` to persistent storage, such as
   `/var/lib/memory-engine` on a mounted volume. Never use the container's ephemeral filesystem.
@@ -450,12 +515,14 @@ Load-time checks also catch:
 
 | Variable | CLI option | Default |
 |---|---|---|
-| `MEMORY_BACKEND` | `--backend` | `ladybug` (or `neo4j`) |
+| `MEMORY_BACKEND` | `--backend` | the manifest's `backend`, else `ladybug` (or `json`, `neo4j`) |
 | `MEMORY_DATA_DIR` | | per-user data dir (see [above](#where-the-data-lives)); holds the databases and generated skills |
-| `MEMORY_DB_PATH` | `--db PATH` | `<data dir>/<name>.lbdb`; `:memory:` for a throwaway graph |
+| `MEMORY_DB_PATH` | `--db PATH` | `<data dir>/<name>.lbdb` (`.graph` for JSON); `:memory:` for a throwaway graph |
 | `MEMORY_ONTOLOGY` | `--ontology PATH\|NAME` | bundled `workgraph` (a skill's `scripts/mem` pins its own) |
 | `MEMORY_PROJECT` | `--project PATH` | unset; a project manifest. Replaces `MEMORY_ONTOLOGY` |
 | `MEMORY_ACTOR` | | unset; when set, written to `created_by` / `updated_by` |
+| `MEMORY_REMOTE_URL` | `push --remote URL` | unset; the remote project for `mem push` |
+| `MEMORY_REMOTE_TOKEN` | | unset; its access token, read from the environment only |
 | `NEO4J_URI` | | `bolt://localhost:7687` |
 | `NEO4J_USER` / `NEO4J_PASSWORD` | | `neo4j` / `memory-engine-dev` |
 | `NEO4J_DATABASE` | | server default |
@@ -483,16 +550,20 @@ mem remember WorkItem -j '{"title":"Add payment step","summary":"Wizard step to 
 ```
 
 - Writes upsert by `id`. If `id` is omitted, one is generated (`workitem-1a2b3c4d`).
+- Updates are partial: send the `id` and only what changes. `mem set <id> <property> <value>` changes one
+  property without naming the class.
 - Edge slots in the payload replace that slot's edges, and omitted edge slots are kept.
   `link` / `unlink` edit one edge.
 - New nodes default to `status: proposed` when the ontology has that status. `null` clears an
   optional property.
 - Rejected writes change nothing. On updates, only *new* violations block the write. Violations
   that already existed are reported by `mem validate`.
-- Exit codes: `0` success, `1` the request was rejected, `2` the database is unusable
+- Exit codes: `0` success, `1` the request was rejected, `2` the database or the engine failed
   (`database_busy`, `database_unavailable`, `ontology_mismatch`).
 
 `mem tools` lists the tool names and their arguments, and `mem call <tool> '<json>'` invokes any of them.
+`mem mcp` serves the same tools to MCP clients: see [MCP server](docs/components/mcp.md) for Cursor, Claude Code, Codex
+and other clients.
 
 ### Programmatic use
 
@@ -511,10 +582,32 @@ handle_agent_call(engine, "get_context", {"id": "init-wizard"})
 A project is loaded the same way: `from memory_engine.core.project import load_project`, then
 `load_project("payments.yaml")` returns the merged ontology.
 
+### JSON backend
+
+`backend: json` in the manifest (or `--backend json`) stores the graph as a folder with one JSON file per node, so it
+can be committed, diffed and merged with your code. Changes to different nodes merge cleanly; run `mem validate`
+after a merge. Format and limits: [Drivers](docs/components/drivers.md#json-json_driverpy).
+
+### Export and import
+
+```sh
+mem export --out memory.jsonl                      # the whole graph; without --out it goes to stdout
+mem --backend json --db ./memory.graph import memory.jsonl
+```
+
+A snapshot is checked completely before anything is written, and only imports into the same ontology or project.
+A graph that already has nodes is refused unless you pass `--merge`. See [Snapshots](docs/components/transfer.md).
+
+### Push to a remote project
+
+`mem push --remote URL` copies the whole graph to a project on a server, after checking that its ontology accepts it.
+`--dry-run` shows what would be sent. The local graph stays in use. No Florque server is available yet: the client
+follows a proposed contract, see [Push](docs/components/remote.md).
+
 ### Neo4j backend
 
 ```sh
-uv sync --extra neo4j            # or: pip install 'memory-engine[neo4j]'
+uv sync --extra neo4j            # from the published package: 'florque-memory[neo4j]'
 docker compose up -d             # Neo4j 5 on bolt://localhost:7687 (neo4j / memory-engine-dev)
 export MEMORY_BACKEND=neo4j
 uv run mem init                  # constraints + indexes
@@ -538,12 +631,15 @@ integer) cannot be migrated in place, and the error says so.
 
 ```
 ontologies/                predefined ontologies, bundled into the wheel (workgraph_linkml.yaml → `workgraph`)
-install.sh                 interactive installer: CLI, database and skills into <project>/.agents
+install.sh                 installer, from a clone or piped from curl: CLI, database and skills into <project>/.agents
 scripts/explore.sh         serve a database in Ladybug Explorer
 docs/                      component documentation (start at docs/README.md)
 src/memory_engine/
   config.py           settings, data dir, bundled ontology lookup, project manifests
-  cli.py              `memory-engine` / `mem`
+  cli.py              `memory-engine` / `mem` / `florque-memory`
+  installer.py        `florque-memory install`: questions, flags, and the install itself
+  remote.py           `mem push`: checks and upload to a remote project (proposed contract)
+  project_update.py   `mem project update`: checked ontology changes for an installed project
   tools.py            tool registry + handle_agent_call (JSON in, JSON envelope out)
   core/parser.py      LinkML subset → Ontology model, load-time validation
   core/bridges.py     bridges file → validated bridge set
@@ -554,9 +650,11 @@ src/memory_engine/
   core/guide.py       ontology → agent-facing markdown / JSON
   core/schema.py      ontology → GraphSchema (node/rel tables and typed columns)
   core/skill.py       ontology or project → Agent Skill (SKILL.md, references, scripts/mem)
+  core/transfer.py    whole-graph JSONL snapshots: export, validation, import
+  core/compat.py      ontology rules as data: fingerprint, comparison, checks against another side's rules
   core/errors.py      error types and codes
   database/           GraphDriver protocol, open_driver factory,
-                      LadybugDriver (embedded, default), Neo4jDynamicDriver (server)
+                      LadybugDriver (embedded, default), JsonDriver (files), Neo4jDynamicDriver (server)
 ```
 
 ### Tests
@@ -567,5 +665,5 @@ docker compose up -d && uv run pytest tests/integration   # adds the Neo4j runs
 ```
 
 `tests/integration/test_driver_contract.py` runs the same `GraphDriver` contract against the
-in-memory fake, Ladybug and Neo4j, so the backends stay interchangeable. Tests never touch your
+in-memory fake, Ladybug, JSON and Neo4j, so the backends stay interchangeable. Tests never touch your
 real graph or skills, because `MEMORY_DATA_DIR` points at a temp dir for every test.

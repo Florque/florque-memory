@@ -15,7 +15,7 @@ from memory_engine.core.parser import Ontology, load_ontology
 def _isolated_database(tmp_path, monkeypatch):
     """Never touch the user's real memory or skills: the data dir is a per-test temp dir."""
     monkeypatch.setenv("MEMORY_DATA_DIR", str(tmp_path / "data"))
-    for var in ("MEMORY_DB_PATH", "MEMORY_BACKEND", "MEMORY_ONTOLOGY"):
+    for var in ("MEMORY_DB_PATH", "MEMORY_BACKEND", "MEMORY_ONTOLOGY", "MEMORY_REMOTE_URL", "MEMORY_REMOTE_TOKEN"):
         monkeypatch.delenv(var, raising=False)
 
 

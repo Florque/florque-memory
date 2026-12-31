@@ -29,6 +29,7 @@ fields) still migrates as it always did.
 | New database | stamped on first open |
 | Same identity | opens normally |
 | Same identity, ontology grew | opens; new tables are added |
+| Project without a domain, opened with one | refused; `mem project update --domain` adds it (below) |
 | Different domain, or different `domain_prefix` | refused: `ontology_mismatch` |
 | Project named like a standalone ontology (for example `workgraph`) | refused: `ontology_mismatch` |
 | Database with no stamp (created before this feature) | adopted: the current identity is written |
@@ -48,8 +49,16 @@ The refusal is a database-level error, so the CLI exits with code 2 and prints:
 }
 ```
 
+## Adding a domain
+
+A project without a domain can get one later, only through [`mem project update`](../components/project-update.md).
+It checks every entry against the merged ontology and then replaces the stamp. Existing entries keep their meaning,
+because everything from the domain is prefixed. No other identity change is possible: a domain or prefix in use is
+part of the stored class names.
+
 ## How it is stored
 
+- **JSON** (one folder per ontology or project): the `identity` key of `memory.json`.
 - **Ladybug** (one file per ontology or project): a reserved table `_MemoryMeta` holds one row. The
   driver leaves this table out of its catalog, so it never appears in searches, listings, validation
   or context. The id `__meta__` is reserved; the engine refuses it as a node id.

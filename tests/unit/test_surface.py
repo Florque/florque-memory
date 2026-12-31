@@ -97,6 +97,17 @@ def test_cli_init_creates_the_database_once(tmp_path):
     assert first["status"] == "success" and first["created"] is True and target.exists()
     again = json.loads(CliRunner().invoke(main, ["--ontology", "family_tree", "--db", str(target), "init"]).output)
     assert again["created"] is False
+    assert again["path"] == str(target) and "Person" in again["labels"]
+
+
+def test_cli_init_creates_neo4j_constraints(monkeypatch):
+    driver = InMemoryDriver()
+    calls = []
+    monkeypatch.setattr(driver, "ensure_schema", calls.append)
+    monkeypatch.setattr("memory_engine.cli.open_driver", lambda *args, **kwargs: driver)
+    payload = json.loads(CliRunner().invoke(main, ["--backend", "neo4j", "init"]).output)
+    assert payload["status"] == "success" and payload["backend"] == "neo4j" and "path" not in payload
+    assert len(calls) == 1
 
 
 def test_cli_db_path(tmp_path, monkeypatch):

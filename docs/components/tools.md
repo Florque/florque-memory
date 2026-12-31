@@ -26,7 +26,9 @@ handle_agent_call(engine, "get_context", {"id": "init-wizard"})
 
 | Tool | Engine operation |
 |---|---|
+| `describe_ontology` | none: renders the ontology guide, without a database |
 | `remember_entity` | `remember` |
+| `update_field` | `update_field` |
 | `link_entities` | `link` |
 | `unlink_entities` | `unlink` |
 | `recall_context` | `recall` |
@@ -40,12 +42,16 @@ handle_agent_call(engine, "get_context", {"id": "init-wizard"})
 - `Tool` has a name, a description, a parameter map (a trailing `?` marks an optional argument), and a
   function that receives the engine and the arguments.
 - `TOOLS` is the registry. Each tool calls one engine operation, so the tools add no behaviour of their own.
-- `error_envelope(code, message, issues)` builds the error shape for any failure.
+- Argument names are checked before a tool runs. Missing and unknown arguments are both refused: an ignored
+  `filter` (for `filters`) would return every node and look like a success.
+- `exception_envelope(exc)` builds the error envelope for any exception; one that is not a
+  `MemoryEngineError` becomes `internal_error`. `error_envelope(...)` builds one from its parts.
 
 ## Related
 
 - [Engine](engine.md): the operations the tools call.
 - [CLI](cli.md): the same operations as commands.
+- [MCP server](mcp.md): the same tools for MCP clients.
 
 ## Read-only queries: `query_graph`
 

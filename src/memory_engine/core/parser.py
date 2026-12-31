@@ -26,7 +26,7 @@ from typing import Any
 
 import yaml
 
-from .errors import OntologyError, ValidationError
+from .errors import OntologyError, ValidationError, did_you_mean
 
 # LinkML builtin types -> casting kind (see casting.py).
 TYPE_KINDS = {
@@ -174,7 +174,11 @@ class Ontology:
         resolves to its prefixed class when that is the only match. An exact match always wins.
         """
         candidates = [c for c in self.classes.values() if not (concrete and c.abstract)]
-        wanted = str(name).strip().lower()
+        known = ", ".join(sorted(c.name for c in candidates))
+        if not isinstance(name, str) or not name.strip():
+            got = "null" if name is None else repr(name)
+            raise ValidationError(f"Expected a class name, got {got}. Known classes: {known}")
+        wanted = name.strip().lower()
         for cls in candidates:
             if cls.name.lower() == wanted:
                 return cls
@@ -185,8 +189,10 @@ class Ontology:
                         and c.name.lower()[len(tail):] == wanted]
             if len(prefixed) == 1:
                 return prefixed[0]
-        known = ", ".join(sorted(c.name for c in candidates))
-        raise ValidationError(f"Unknown class `{name}`. Known classes: {known}")
+        options = [c.name for c in candidates]
+        if prefix:  # a misspelled bare domain name should still find its class
+            options += [o[len(prefix) + 1:] for o in options if o.startswith(f"{prefix}_")]
+        raise ValidationError(f"Unknown class `{name}`{did_you_mean(name, options)}. Known classes: {known}")
 
     def is_subclass(self, child: str, parent: str) -> bool:
         current: str | None = child

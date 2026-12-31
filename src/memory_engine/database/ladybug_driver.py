@@ -15,6 +15,7 @@ retried for `lock_timeout` seconds, then fails with DatabaseBusyError.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -25,6 +26,7 @@ from typing import Any
 
 import ladybug as lb
 
+from ..core.casting import show
 from ..core.errors import (
     DatabaseBusyError,
     DatabaseError,
@@ -32,6 +34,7 @@ from ..core.errors import (
     NotFoundError,
     QueryError,
     ValidationError,
+    did_you_mean,
 )
 from .base import META_ID, META_TABLE, Column, Edge, EdgeTargets, GraphSchema, Node, ident
 
@@ -86,8 +89,8 @@ def _now() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
-def _is_lock_error(exc: Exception) -> bool:
-    return "lock" in str(exc).lower()
+def _is_lock_error(exc: Exception, path: str) -> bool:
+    return "lock" in str(exc).replace(path, "").lower()  # the path itself may contain "lock"
 
 
 class LadybugDriver:
@@ -116,7 +119,10 @@ class LadybugDriver:
             try:
                 Path(self.path).parent.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
-                raise DatabaseUnavailableError(f"Cannot create the directory for {self.path}: {exc}") from exc
+                raise DatabaseUnavailableError(
+                    f"Cannot create the directory for {self.path}: {exc.strerror or exc}. Check --db / MEMORY_DB_PATH",
+                    detail=str(exc),
+                ) from exc
         deadline = time.monotonic() + max(0.0, lock_timeout)
         delay = 0.05
         while True:
@@ -124,8 +130,16 @@ class LadybugDriver:
                 db = lb.Database(self.path, read_only=self.read_only)
                 return db, lb.Connection(db)
             except RuntimeError as exc:
-                if not _is_lock_error(exc):
-                    raise DatabaseUnavailableError(f"Cannot open Ladybug database at {self.path}: {exc}") from exc
+                if not _is_lock_error(exc, self.path):
+                    reason = (
+                        "the file is not a Ladybug database"
+                        if "not a valid" in str(exc)
+                        else "the file may be damaged, unreadable or from another Ladybug version"
+                    )
+                    raise DatabaseUnavailableError(
+                        f"Cannot open the database at {self.path}: {reason}. Check --db / MEMORY_DB_PATH",
+                        detail=str(exc),
+                    ) from exc
                 if time.monotonic() >= deadline:
                     raise DatabaseBusyError(
                         f"Ladybug database {self.path} is locked by another process. Only one process can "
@@ -150,21 +164,58 @@ class LadybugDriver:
         if not self.read_only:
             raise QueryError("read-only queries need a read-only connection")
         with self._lock:
+            for name, value in params.items():
+                self._check_param(name, value)
             try:
                 result = self._conn.execute(cypher, {k: _to_db(v) for k, v in params.items()})
+                if isinstance(result, list):
+                    raise QueryError("Only one Cypher statement can run at a time; send them as separate queries")
                 columns = list(result.get_column_names())
                 rows = [[_from_db(v) for v in row] for row in result.get_all()]
             except RuntimeError as exc:
-                raise QueryError(f"query failed: {exc}") from exc
+                raise self._query_error(str(exc)) from exc
         return columns, rows
+
+    def _check_param(self, name: str, value: Any) -> None:
+        """Bind the parameter alone, so a value Ladybug cannot take is reported by name and not as a query error."""
+        try:
+            self._conn.execute("RETURN $value", {"value": _to_db(value)})
+        except Exception as exc:  # noqa: BLE001 - the client raises ValueError, TypeError or RuntimeError here
+            raise QueryError(
+                f"The value of ${name} cannot be used as a query parameter: {show(value)}. Lists must hold one type, "
+                "and integers must fit in 64 bits",
+                detail=f"{type(exc).__name__}: {exc}",
+            ) from exc
+
+    def _query_error(self, raw: str) -> QueryError:
+        """The user wrote this Cypher, so the database's own explanation stays, without its internal prefix."""
+        if "write operations in a read-only" in raw:
+            return QueryError(
+                "The query tries to change the graph, but queries are read-only. Use remember_entity, update_field, "
+                "link_entities or unlink_entities to write",
+                detail=raw,
+            )
+        text = re.sub(r"^(\w+ exception: )+", "", raw).strip()
+        if match := re.match(r"Table (\S+) does not exist", text):
+            tables = [*self._columns, *self._rels]
+            text = f"there is no class or relationship type `{match[1]}`{did_you_mean(match[1], tables)}; the graph has: "
+            text += ", ".join(tables)
+        elif match := re.match(r"Cannot find property (\S+) for (\w+)", text):
+            columns = {c for table in (*self._columns.values(), *self._rel_columns.values()) for c in table}
+            text = f"`{match[2]}` has no property `{match[1]}`{did_you_mean(match[1], sorted(columns))}"
+        return QueryError(f"The database rejected the Cypher query: {text}", detail=raw)
 
     def _rows(self, query: str, params: Mapping[str, Any] | None = None) -> list[list[Any]]:
         with self._lock:
             try:
                 result = self._conn.execute(query, {k: _to_db(v) for k, v in (params or {}).items()})
                 return result.get_all()
-            except RuntimeError as exc:
-                raise DatabaseError(f"Ladybug query failed: {exc}") from exc
+            except Exception as exc:  # noqa: BLE001 - the client also raises ValueError and TypeError
+                raise DatabaseError(
+                    "The database failed while running an internal operation. This is a problem "
+                    "in the database or in memory-engine, not in your request; report it with `detail`",
+                    detail=f"{exc}\nquery: {query}",
+                ) from exc
 
     @contextmanager
     def _transaction(self) -> Iterator[None]:
@@ -218,7 +269,9 @@ class LadybugDriver:
                 {"id": META_ID, "value": json.dumps(dict(value), sort_keys=True)},
             )
 
-    def ensure_schema(self, schema: GraphSchema) -> None:
+    def schema_changes(self, schema: GraphSchema) -> list[str]:
+        """The statements that bring the tables up to `schema`: additions only. Runs none of them; raises
+        DatabaseError for a change that tables cannot take."""
         if schema.id_key != self.id_key:
             raise ValueError(f"Schema identifier `{schema.id_key}` does not match driver id_key `{self.id_key}`")
         statements: list[str] = []
@@ -229,6 +282,8 @@ class LadybugDriver:
                     f"{ident(name)} {_ddl_type(col)}" for name, col in columns.items() if name != self.id_key
                 ]
                 statements.append(f"CREATE NODE TABLE IF NOT EXISTS {ident(label)}({', '.join(cols)})")
+            elif self.id_key not in existing:
+                raise DatabaseError(f"`{label}` nodes are stored under another identifier than `{self.id_key}`")
             else:
                 statements += self._add_columns(label, existing, columns)
         for rel, table in schema.rel_tables.items():
@@ -244,6 +299,10 @@ class LadybugDriver:
                     if (a, b) not in existing_pairs
                 ]
                 statements += self._add_columns(rel, self._rel_columns[rel], table.props)
+        return statements
+
+    def ensure_schema(self, schema: GraphSchema) -> None:
+        statements = self.schema_changes(schema)
         if not statements:
             return
         try:
@@ -496,3 +555,43 @@ class LadybugDriver:
                 {"src": src, "dst": dst},
             )
             return bool(rows and rows[0][0])
+
+    def load_graph(self, nodes: Iterable[Node], edges: Iterable[Edge]) -> None:
+        nodes = list(nodes)
+        edges = list({(e.src, e.rel, e.dst): e for e in edges}.values())  # CREATE below would store a repeat twice
+        with self._transaction():
+            stored = {n.id: n.cls for n in self.get_nodes({n.id for n in nodes} | {e.dst for e in edges}).values()}
+            loaded = {n.id: n.cls for n in nodes}
+            for node in nodes:
+                columns = self._columns.get(node.cls)
+                if columns is None:
+                    raise DatabaseError(f"The database has no `{node.cls}` table. Run `mem init`.")
+                self._check_columns(node.cls, columns, node.props)
+                props = {k: v for k, v in node.props.items() if k != self.id_key}
+                if node.id in stored:
+                    if stored[node.id] != node.cls:
+                        raise ValidationError(f"`{node.id}` is a {stored[node.id]}, not a {node.cls}")
+                    props = {**{k: None for k in columns if k != self.id_key}, **props}
+                    for rel in self._rels:
+                        self._drop_other_edges(node.id, node.cls, rel, [])
+                params: dict[str, Any] = {"id": node.id}
+                sets = self._set_clause("n", props, "p", params)
+                self._rows(
+                    f"MERGE (n:{ident(node.cls)} {{{self._id}: $id}})" + (f" SET {', '.join(sets)}" if sets else ""),
+                    params,
+                )
+            for edge in edges:
+                src_label, dst_label = loaded.get(edge.src), loaded.get(edge.dst) or stored.get(edge.dst)
+                if src_label is None or dst_label is None:
+                    raise NotFoundError(f"Cannot link `{edge.src}` -[{edge.rel}]-> `{edge.dst}`: a node is missing")
+                if (src_label, dst_label) not in self._rels.get(edge.rel, set()):
+                    raise DatabaseError(f"The database has no {edge.rel} relationship from {src_label} to {dst_label}.")
+                self._check_columns(edge.rel, self._rel_columns[edge.rel], edge.props)
+                props = {k: v for k, v in edge.props.items() if v is not None}
+                params = {"src": edge.src, "dst": edge.dst, **{f"p{i}": v for i, v in enumerate(props.values())}}
+                values = ", ".join(f"{ident(k)}: $p{i}" for i, k in enumerate(props))
+                self._rows(
+                    f"MATCH (a:{ident(src_label)} {{{self._id}: $src}}), (b:{ident(dst_label)} {{{self._id}: $dst}}) "
+                    f"CREATE (a)-[:{ident(edge.rel)} {{{values}}}]->(b)",  # far faster than MERGE; none exists here
+                    params,
+                )
