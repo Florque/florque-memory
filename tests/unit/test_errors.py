@@ -110,7 +110,7 @@ def test_update_field(engine):
 @pytest.mark.parametrize("field, value, expected", [
     ("titel", "x", "did you mean `title`?"),
     ("due", "tomorrow", "expected an ISO date"),
-    ("status", "finishd", "allowed: proposed, active, done"),
+    ("status", "finishd", "allowed: proposed, active, in-progress, done"),
     ("status", "done", "at least one deliverable"),  # rules apply as in remember
     ("title", None, "`title` is required"),
     ("title", ["x"], "expected a single value"),

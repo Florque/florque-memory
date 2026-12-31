@@ -25,7 +25,9 @@ enums:
       proposed:
         description: "Suggested (often by an agent), not yet accepted by a human."
       active:
-        description: "Currently valid or in progress."
+        description: "Currently valid, ready for work."
+      in-progress:
+        description: "Work is underway."
       done:
         description: "Completed or achieved."
       cancelled:
